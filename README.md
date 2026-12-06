@@ -5,7 +5,7 @@ Ultimate ASI Loader. Once a save is loaded, press **End** (during play or in a g
 Esc menu. Every mod that supports it gets an entry with its own pages; changes are written into that mod's own ini
 file, the same file a player would edit by hand.
 
-For players: download the release from Nexus Mods; `release/README.txt` is the player guide that ships with it.
+For players: download the [Mod Menu from Nexus](https://www.nexusmods.com/assassinscreedodyssey/mods/520); `release/README.txt` is the player guide that ships with it.
 
 # For Mod Authors
 

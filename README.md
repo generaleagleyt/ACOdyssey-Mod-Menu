@@ -1,4 +1,4 @@
-# ACO Mod Menu
+# Mod Menu for Assassin's Creed Odyssey
 
 One in-game settings window for Assassin's Creed Odyssey mods (Steam, version 1.5.6). An `.asi` plugin for the
 Ultimate ASI Loader. Once a save is loaded, press **End** (during play or in a game menu), or click **MODS** in the

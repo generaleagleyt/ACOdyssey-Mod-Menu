@@ -1,12 +1,12 @@
-# Adding your mod to the ACO Mod Menu
+# Adding your mod to the Mod Menu
 
 The Mod Menu is one settings window for every Assassin's Creed Odyssey mod that has an ini file. Players open it
-with End at any time once a save is loaded (during play or in a game menu), or from the Esc menu (the MODS button,
-top right). During play the game keeps running behind it, so a setting that changes what the player sees (the
-camera, a HUD) can be watched live; the "Editing view" button shows just one page low on the screen for that.
+with **End** key at any time once a save is loaded (during play or in a game menu), or from the **Esc** menu (the **MODS** button,
+in top right corner). During play the game keeps running behind it, so a setting that changes what the player sees (the
+camera, a HUD) can be watched live; the "Editing view" button changes the menu's layout to not obscure the view.
 
 Your mod gets its own entry in the list on the left, with your pages under it. When the player changes a value,
-the Mod Menu writes it into **your** ini file, the same way a player would with Notepad. Your mod keeps reading its
+the Mod Menu writes it into **your** ini file, the same way a player would make an edit with Notepad. Your mod keeps reading its
 ini as it always did. The Mod Menu never needs to be installed for your mod to work: without it, players edit the
 ini by hand as before.
 
@@ -198,6 +198,6 @@ mod re-reads that one value on its next frame; and `plugins\ModMenu\Survival Mod
 ## Releasing
 
 - Put your menu file in your mod's download at `plugins\ModMenu\<Your Mod Name>.ini`.
-- Say on your mod page that the ACO Mod Menu is optional ("install it for in-game settings").
+- Say on your mod page that the Mod Menu is optional ("install it for in-game settings").
 - Players can reword your labels and help texts in that file (see `Changing the texts.md`); an update of your mod
   overwrites their edits, so tell them to keep a copy if they do.

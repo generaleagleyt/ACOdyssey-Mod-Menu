@@ -1,5 +1,5 @@
 # Builds the release zip for Nexus.
-#   dist\ACO-Mod-Menu-<version>.zip
+#   dist\Mod Menu <version>.zip           (the name the author uploads under)
 #     plugins\ModMenu.asi
 #     plugins\ModMenu\Mod Menu.ini        (the Mod Menu's own page; ModMenu.ini is written on first start)
 #     README.txt                          (release\README.txt)
@@ -52,7 +52,7 @@ $lic = @(
 $lic = $lic -replace "(?<!`r)`n", "`r`n"
 [IO.File]::WriteAllText((Join-Path $stage "THIRD-PARTY-LICENSES.txt"), $lic, (New-Object Text.UTF8Encoding $false))
 
-$zip = Join-Path $root "dist\ACO-Mod-Menu-$version.zip"
+$zip = Join-Path $root "dist\Mod Menu $version.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 # Zip with "/" between folders (Compress-Archive in Windows PowerShell 5.1 writes "\", which some unzip tools and
 # mod managers turn into file names like "plugins\X.asi" instead of folders).

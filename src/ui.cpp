@@ -61,6 +61,8 @@ constexpr int kTypeFallbackFrames = 2;          // a key press with no Windows m
 constexpr int kNumberTypeMax = 40;              // characters in a number's typing box
 constexpr float kButtonMessageSec = 5.0f;       // a [Button]'s answer stays this long
 constexpr unsigned kProblemColor = 0xD9826B;    // a [Button] that failed: its answer's colour
+constexpr unsigned kOffPageColor = 0x8C8471;    // a page whose feature is switched off, in the page list
+constexpr float kSwitchGapEm = 0.25f;           // space under a page's switch, above the line
 
 constexpr const char* kTitleFmt = "MODS  \xE2\x80\xBA  %s%s%s###modmenu";
 constexpr const char* kButtonText = "MODS";
@@ -87,6 +89,7 @@ constexpr const char* kPickMod = "Pick a mod on the left to see its settings.";
 constexpr float kArrowEm = 0.32f;               // size of the open/closed arrow before a mod's name (font sizes)
 constexpr const char* kRowHeader = "";
 constexpr const char* kTypeHelp = "Double-click to type a value (Enter keeps it, Esc cancels). Hold Shift while dragging for fine steps.";
+constexpr const char* kRequiresFmt = "This page has no effect while \"%s\" is off.";
 constexpr const char* kYes = "Yes";
 constexpr const char* kNo = "No";
 
@@ -259,7 +262,7 @@ void Tip(const char* text, const char* more = nullptr) {
 }
 
 void Help(const char* help, bool restart) {
-    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) return;
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled)) return;
     if ((help && *help) || restart) Tip(help, restart ? kRestartHelp : nullptr);
 }
 
@@ -614,6 +617,32 @@ void DrawButtonItem(menufile::Mod& mod, Item& it, float px) {
     ImGui::PopID();
 }
 
+// ---- Page switches (Switch= / Requires= in the menu file) ----
+bool IsRef(const Item& it, const menufile::SettingRef& r) {
+    return it.kind == Item::Setting && !r.key.empty() && _stricmp(it.section.c_str(), r.section.c_str()) == 0 &&
+           _stricmp(it.key.c_str(), r.key.c_str()) == 0;
+}
+
+// The page's own switch (nullptr = none).
+Item* SwitchOf(menufile::Page& pg) {
+    for (Item& it : pg.items)
+        if (IsRef(it, pg.switchRef)) return &it;
+    return nullptr;
+}
+
+// The first of the page's Requires= settings that is off (nullptr = all on, or none).
+const Item* RequiredOff(const menufile::Mod& m, const menufile::Page& pg) {
+    for (const menufile::SettingRef& r : pg.needs)
+        if (const Item* it = menufile::FindSetting(m, r); it && it->value == 0) return it;
+    return nullptr;
+}
+
+// The page's feature is on: its switch and everything it requires.
+bool PageOn(const menufile::Mod& m, menufile::Page& pg) {
+    const Item* sw = SwitchOf(pg);
+    return !RequiredOff(m, pg) && (!sw || sw->value != 0);
+}
+
 // A name in the mod/page list: wraps onto more lines instead of being cut off at the list's edge. `indent` = room
 // left of the text (for the open/closed arrow). Returns true when clicked.
 bool ListEntry(const char* text, bool selected, float indent, unsigned color) {
@@ -736,7 +765,8 @@ void DrawWindow(const OwnConfig& cfg, float W, float H, bool focused) {
             for (size_t pi = 0; pi < g_mods[mi].pages.size(); ++pi) {
                 ImGui::PushID(static_cast<int>(pi));
                 const bool sel = g_picked && mi == g_mod && pi == g_page;
-                if (ListEntry(g_mods[mi].pages[pi].name.c_str(), sel, 0.0f, sel ? kGoldColor : kTextColor))
+                const unsigned color = sel ? kGoldColor : PageOn(g_mods[mi], g_mods[mi].pages[pi]) ? kTextColor : kOffPageColor;
+                if (ListEntry(g_mods[mi].pages[pi].name.c_str(), sel, 0.0f, color))
                     g_mod = mi, g_page = pi, g_picked = true, g_binding = nullptr;
                 ImGui::PopID();
             }
@@ -758,6 +788,8 @@ void DrawWindow(const OwnConfig& cfg, float W, float H, bool focused) {
                     if (ImGui::GetContentRegionAvail().x < w) ImGui::NewLine();
                 }
                 const bool sel = pi == g_page;
+                const bool dim = !sel && !PageOn(*mod, mod->pages[pi]);
+                if (dim) ImGui::PushStyleColor(ImGuiCol_Text, Col(kOffPageColor));
                 if (sel) {
                     ImGui::PushStyleColor(ImGuiCol_Text, Col(kGoldColor));
                     ImGui::PushStyleColor(ImGuiCol_Button, Col(kSelectedColor));
@@ -767,6 +799,7 @@ void DrawWindow(const OwnConfig& cfg, float W, float H, bool focused) {
                 if (ImGui::Button(name) && !sel) g_page = pi, g_binding = nullptr;
                 ImGui::PopID();
                 if (sel) ImGui::PopStyleColor(3);
+                if (dim) ImGui::PopStyleColor();
             }
         }
         // The page (each page keeps its own scroll position).
@@ -784,13 +817,44 @@ void DrawWindow(const OwnConfig& cfg, float W, float H, bool focused) {
                 ImGui::PopStyleColor();
                 ImGui::Separator();
             }
+            // Requires=: the whole page greyed out while a setting it needs is off (said at the top).
+            const Item* needed = RequiredOff(*mod, *page);
+            if (needed) {
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextDisabled(kRequiresFmt, needed->label.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::BeginDisabled();
+            }
+            // Switch=: the page's on/off setting first, under a line; while it is off the rest is greyed out.
+            Item* sw = SwitchOf(*page);
+            if (sw && ImGui::BeginTable("switch", 2, ImGuiTableFlags_SizingStretchProp)) {
+                anyRestart |= sw->restart;
+                ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, kLabelShare);
+                ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 1.0f - kLabelShare);
+                ImGui::PushID(sw);
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::PushStyleColor(ImGuiCol_Text, Col(kGoldColor));
+                Name(sw->label.c_str(), sw->restart ? kRestartMark : "");
+                ImGui::PopStyleColor();
+                Help(sw->help.c_str(), sw->restart);
+                ImGui::TableSetColumnIndex(1);
+                Control(*sw, focused);
+                ImGui::PopID();
+                ImGui::EndTable();
+                ImGui::Dummy(ImVec2(0, px * kSwitchGapEm));
+                ImGui::Separator();
+            }
+            const bool switchedOff = sw && sw->value == 0;
             bool inRows = false;
             auto endRows = [&inRows] {
                 if (inRows) ImGui::EndTable();
                 inRows = false;
             };
             for (Item& it : page->items) {
+                if (&it == sw) continue;
                 anyRestart |= it.restart;
+                const bool grey = switchedOff && !it.independent && it.kind != Item::Heading && it.kind != Item::Note;
                 if (it.kind == Item::Setting) {
                     if (!inRows && ImGui::BeginTable("rows", 2, ImGuiTableFlags_SizingStretchProp)) {
                         inRows = true;
@@ -800,15 +864,18 @@ void DrawWindow(const OwnConfig& cfg, float W, float H, bool focused) {
                     if (!inRows) continue;
                     ImGui::PushID(&it);
                     ImGui::TableNextRow();
+                    if (grey) ImGui::BeginDisabled();
                     ImGui::TableSetColumnIndex(0);
                     Name(it.label.c_str(), it.restart ? kRestartMark : "");
                     Help(it.help.c_str(), it.restart);
                     ImGui::TableSetColumnIndex(1);
                     Control(it, focused);
+                    if (grey) ImGui::EndDisabled();
                     ImGui::PopID();
                     continue;
                 }
                 endRows();
+                if (grey) ImGui::BeginDisabled();
                 if (it.kind == Item::Table) {
                     DrawTable(it);
                 } else if (it.kind == Item::Button) {
@@ -823,8 +890,10 @@ void DrawWindow(const OwnConfig& cfg, float W, float H, bool focused) {
                     ImGui::TextDisabled("%s", it.label.c_str());
                     ImGui::PopTextWrapPos();
                 }
+                if (grey) ImGui::EndDisabled();
             }
             endRows();
+            if (needed) ImGui::EndDisabled();
         }
         if (anyRestart) ImGui::TextDisabled("%s", kRestartNote);
         ImGui::EndChild();

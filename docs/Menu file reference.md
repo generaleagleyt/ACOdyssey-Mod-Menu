@@ -22,6 +22,20 @@ Blocks show in the menu in the order they are written.
 Starts a page. Everything until the next `[Page]` goes on it. Settings before the first page go on a page called
 "Settings".
 
+| Field | Meaning |
+|---|---|
+| `Switch` | `Section/Key` of a `Bool` setting on this page that turns the page's feature on and off. It is drawn first, at the top of the page, set apart; while it is off, the page's other settings are greyed out (they can't be changed) and the page's name is dimmed in the list. |
+| `Requires` | `Section/Key` of a `Bool` setting (on any page of the same mod) that this page's feature needs; several with commas. While one is off, the page says so at the top and the whole page is greyed out. |
+
+`Switch` and `Requires` need Mod Menu 1.0.1 or newer (1.0.0 shows the switch as an ordinary setting). Both must name a `Bool` setting the menu file has (the type may come from your plugin). A wrong one is ignored, and
+listed in ModMenu.log.
+
+```ini
+[Page: Torches]
+Switch=Torches/Enabled
+Requires=Drain/Enabled
+```
+
 ## `[Setting: <Section>/<Key>]`
 
 One line of your ini: `Key=` in `[Section]`.
@@ -38,6 +52,7 @@ One line of your ini: `Key=` in `[Section]`.
 | `Choices` | `Whole` only: shows a drop-down list of names instead of a number. `Choices=Easy \| Normal \| Hard` (names between `\|`): the first name is the value `Min` (or 0 without a range), the next one `Min`+1... `Choices=[Section]`: the names of that ini section's lines, in file order (a list of presets, say), read again every time the menu opens. A value with no name is shown as its number. |
 | `MaxLength` | `Text` only: the most characters the player can type (bytes, UTF-8). Default 60, at most 250. |
 | `Restart` | `1` = takes effect only after the game restarts (gets a `*`). |
+| `Independent` | `1` = stays changeable while the page's `Switch` is off (for a setting that works without the feature). |
 
 Numbers (`Number`, `Whole`) are dragged left and right, or double-clicked to type a value (Enter keeps it, Esc
 cancels; it is kept inside `Min`..`Max`). A `Text` setting is a box the player clicks and types into; the text is

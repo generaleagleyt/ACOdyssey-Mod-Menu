@@ -49,6 +49,7 @@ struct Item {
     std::string format;
     float step = 0;
     bool restart = false;
+    bool independent = false;  // Independent=1: not greyed out when the page's Switch is off
     // Choices= on a whole-number setting: shown as a drop-down list of names; the first name is the value Min (or 0)
     std::vector<std::string> choices;  // the names (from the menu file, or read from choicesFrom)
     std::string choicesFrom;           // "Choices=[Section]": the names of that ini section's lines, in file order
@@ -64,9 +65,20 @@ struct Item {
     bool hasRowDefaults = false;
 };
 
+// A setting named by Section/Key (a page's Switch= or Requires=).
+struct SettingRef {
+    std::string section, key;
+};
+
 struct Page {
     std::string name;
     std::vector<Item> items;
+    // Switch=Section/Key: the Bool setting (on this page) that turns the page's feature on and off. Drawn first; while
+    // it is off, the page's other settings are greyed out (except Independent=1 ones).
+    SettingRef switchRef;
+    // Requires=Section/Key, ...: Bool settings of the mod (any page) this page needs; while one is off, the whole page
+    // is greyed out, its switch too.
+    std::vector<SettingRef> needs;
 };
 
 struct Mod {
@@ -105,6 +117,9 @@ std::string CleanText(const std::string& s, int maxLength);
 // The player clicked a [Button]: saves pending changes, asks the mod's plugin, then re-reads the mod's values.
 // `message` gets the plugin's short answer (or why nothing happened). Returns true if the plugin said it worked.
 bool PressButton(Mod& m, const Item& button, std::string& message);
+
+// The Setting item named by `ref` on any page of the mod (nullptr = none, or ref is empty).
+const Item* FindSetting(const Mod& m, const SettingRef& ref);
 
 // Text of a value for the log and for "press a key" buttons.
 std::string KeyName(int vk);

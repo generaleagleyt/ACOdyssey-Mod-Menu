@@ -67,6 +67,13 @@ std::vector<std::string> SplitList(const std::string& s) {
     return out;
 }
 
+// "Section/Key" -> the reference (empty if there is no slash).
+SettingRef ParseRef(const std::string& s) {
+    const size_t slash = s.find('/');
+    if (slash == std::string::npos) return {};
+    return {Trim(s.substr(0, slash)), Trim(s.substr(slash + 1))};
+}
+
 Type ParseType(const std::string& t) {
     if (Same(t, "Bool") || Same(t, "Checkbox") || Same(t, "OnOff")) return Type::Bool;
     if (Same(t, "Number") || Same(t, "Decimal") || Same(t, "Float")) return Type::Number;
@@ -110,6 +117,43 @@ std::string ReadFileUtf8(const std::wstring& path) {
 Page& CurrentPage(Mod& m) {
     if (m.pages.empty()) m.pages.push_back({kDefaultPage, {}});
     return m.pages.back();
+}
+
+bool SameRef(const Item& it, const SettingRef& r) {
+    return it.kind == Item::Setting && _stricmp(it.section.c_str(), r.section.c_str()) == 0 && _stricmp(it.key.c_str(), r.key.c_str()) == 0;
+}
+
+// A page's Switch= must be a Bool setting on that page, and Requires= Bool settings of the mod; others are dropped
+// (with a line in the log), so the page is never greyed out by a name that doesn't exist.
+void CheckSwitches(Mod& m) {
+    for (Page& pg : m.pages) {
+        if (!pg.switchRef.key.empty()) {
+            const Item* sw = nullptr;
+            for (const Item& it : pg.items)
+                if (SameRef(it, pg.switchRef)) sw = &it;
+            if (sw && sw->type == Type::Unknown && !m.pluginRunning) {  // the plugin that gives its type isn't running
+                pg.switchRef = {};
+            } else if (!sw || sw->type != Type::Bool) {
+                m.problems.push_back("[Page: " + pg.name + "] Switch=" + pg.switchRef.section + "/" + pg.switchRef.key +
+                                     (sw ? " is not a Bool setting" : " is not a [Setting] on this page"));
+                pg.switchRef = {};
+            }
+        }
+        for (size_t i = 0; i < pg.needs.size();) {
+            const Item* r = FindSetting(m, pg.needs[i]);
+            if (r && r->type == Type::Bool) {
+                ++i;
+                continue;
+            }
+            if (r && r->type == Type::Unknown && !m.pluginRunning) {
+                pg.needs.erase(pg.needs.begin() + i);
+                continue;
+            }
+            m.problems.push_back("[Page: " + pg.name + "] Requires=" + pg.needs[i].section + "/" + pg.needs[i].key +
+                                 (r ? " is not a Bool setting" : " is not a [Setting] of this mod"));
+            pg.needs.erase(pg.needs.begin() + i);
+        }
+    }
 }
 
 Mod Parse(const std::wstring& path, const std::wstring& pluginsDir) {
@@ -226,6 +270,7 @@ Mod Parse(const std::wstring& path, const std::wstring& pluginsDir) {
                 else if (Same(k, "Format")) item->format = v;
                 else if (Same(k, "Step")) item->step = static_cast<float>(num);
                 else if (Same(k, "Restart")) item->restart = num != 0;
+                else if (Same(k, "Independent")) item->independent = num != 0;
                 else if (Same(k, "MaxLength")) item->maxLength = std::clamp(static_cast<int>(num), 1, kTextMaxLimit);
                 else if (Same(k, "Choices")) {
                     if (v.size() > 2 && v.front() == '[' && v.back() == ']') item->choicesFrom = Trim(v.substr(1, v.size() - 2));
@@ -270,7 +315,18 @@ Mod Parse(const std::wstring& path, const std::wstring& pluginsDir) {
                 else used = false;
                 break;
             case PageB:
-                used = false;
+                if (Same(k, "Switch")) {
+                    m.pages.back().switchRef = ParseRef(v);
+                    if (m.pages.back().switchRef.key.empty()) problem("Switch=" + v + " needs Section/Key");
+                } else if (Same(k, "Requires")) {
+                    for (const std::string& part : SplitList(v)) {
+                        const SettingRef r = ParseRef(part);
+                        if (r.key.empty()) problem("Requires=" + part + " needs Section/Key");
+                        else m.pages.back().needs.push_back(r);
+                    }
+                } else {
+                    used = false;
+                }
                 break;
             case None:
                 used = true;  // inside a block that already had a problem
@@ -531,6 +587,14 @@ bool PressButton(Mod& m, const Item& button, std::string& message) {
     return ok != 0;
 }
 
+const Item* FindSetting(const Mod& m, const SettingRef& ref) {
+    if (ref.key.empty()) return nullptr;
+    for (const Page& pg : m.pages)
+        for (const Item& it : pg.items)
+            if (SameRef(it, ref)) return &it;
+    return nullptr;
+}
+
 std::vector<Mod> LoadAll(const std::wstring& folder, const std::wstring& pluginsDir) {
     std::vector<Mod> mods;
     WIN32_FIND_DATAW fd;
@@ -540,6 +604,7 @@ std::vector<Mod> LoadAll(const std::wstring& folder, const std::wstring& plugins
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
             Mod m = Parse(folder + fd.cFileName, pluginsDir);
             AskPlugin(m);
+            CheckSwitches(m);
             ReadValues(m);
             mods.push_back(std::move(m));
         } while (FindNextFileW(h, &fd));

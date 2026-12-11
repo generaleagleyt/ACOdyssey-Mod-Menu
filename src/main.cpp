@@ -14,7 +14,7 @@
 #include "startup.h"
 #include "ui.h"
 
-#define MODMENU_VERSION "1.0.0"
+#define MODMENU_VERSION "1.0.1"
 
 namespace {
 

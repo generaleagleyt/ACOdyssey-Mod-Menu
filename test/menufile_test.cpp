@@ -138,6 +138,8 @@ int wmain(int argc, wchar_t** argv) {
         Item* restock = Find(*ex, "General", "Restock", Item::Button);
         Check(title && title->type == Type::Text && title->text == "The Golden Goat" && title->maxLength == 30, "Title: text, max 30");
         Check(restock && restock->label == "Restock the shop now" && !restock->confirm.empty(), "Restock: a button with a question");
+        const Item* sw = ex->pages.empty() ? nullptr : FindSetting(*ex, ex->pages[0].switchRef);
+        Check(sw && sw->key == "Enabled" && sw->type == Type::Bool && sw->value == 1, "General page: Switch=General/Enabled, on");
         Check(CleanText("  a=b [c]; d\te  ", 60) == "ab c de", "CleanText leaves out = [ ] ; and control characters");
         Check(CleanText("abc\xC3\xA9", 4) == "abc", "CleanText cuts on a whole UTF-8 character");
         if (title) {

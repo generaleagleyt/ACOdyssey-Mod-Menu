@@ -2,7 +2,7 @@
 #   dist\Mod Menu <version>.zip           (the name the author uploads under)
 #     plugins\ModMenu.asi
 #     plugins\ModMenu\Mod Menu.ini        (the Mod Menu's own page; ModMenu.ini is written on first start)
-#     README.txt                          (release\README.txt)
+# No README.txt: the player's readme is the mod's Nexus description (dist\Nexus-description.txt).
 #     THIRD-PARTY-LICENSES.txt
 #     For mod authors\                    (docs\*.md, docs\example\, include\ModMenuAPI.h, include\PadButtons.h)
 # Run after building: cmake --build build --config Release
@@ -19,7 +19,6 @@ $plugins = New-Item -ItemType Directory -Force (Join-Path $stage "plugins")
 Copy-Item $asi $plugins
 $menus = New-Item -ItemType Directory -Force (Join-Path $plugins "ModMenu")
 Copy-Item (Join-Path $root "data\ModMenu\Mod Menu.ini") $menus
-Copy-Item (Join-Path $root "release\README.txt") $stage
 
 $authors = New-Item -ItemType Directory -Force (Join-Path $stage "For mod authors")
 Copy-Item (Join-Path $root "docs\*.md") $authors

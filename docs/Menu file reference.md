@@ -2,7 +2,7 @@
 
 A menu file is a UTF-8 text file in `plugins\ModMenu\`, one per mod. It is made of blocks: a line in square
 brackets starts a block, and the `Name=Value` lines below it belong to that block. Lines starting with `;` or `#`
-are comments. Field names are not case-sensitive. In `Label`, `Help` and `Text`, write `\n` for a new line.
+are comments. Field names are not case-sensitive. In `Label`, `Help`, `Text` and `Confirm`, write `\n` for a new line.
 
 Blocks show in the menu in the order they are written.
 
@@ -120,6 +120,7 @@ inside.
 
 | Field | Meaning |
 |---|---|
+| `Text` | The title, if it should differ from the name after `Group:`. |
 | `Open` | `1` = unfolded when the page is first shown. Default: folded. |
 | `Help` | Shown when the player points at the title. |
 

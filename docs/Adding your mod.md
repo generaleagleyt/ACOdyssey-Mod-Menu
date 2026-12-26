@@ -73,7 +73,7 @@ Two more things a page can hold:
 And **tables**, for ini sections where each line is one item with several values, like
 `Bread=12, 5` or `Wine=40, 2, rare`. See `Menu file reference.md`; the example below has one.
 
-A complete example with every kind of setting and a table: `docs\example\Example Mod.ini` (the menu file) and
+A complete example with every type of setting, a list with headings, a button and a table: `docs\example\Example Mod.ini` (the menu file) and
 `docs\example\ExampleMod.ini` (the mod's ini it edits). Copy them into `plugins\ModMenu\` and `plugins\` to try it.
 
 ### Things your ini should be
@@ -101,7 +101,7 @@ save the file, open the menu.
 
 ## Way 2: your plugin talks to the Mod Menu (C or C++)
 
-If your mod is an .asi or .dll, it can export up to three functions. The Mod Menu finds them by name, so there is
+If your mod is an .asi or .dll, it can export up to four functions. The Mod Menu finds them by name, so there is
 nothing to link against and your plugin still loads fine without the Mod Menu. The declarations are in
 `include\ModMenuAPI.h`; copy that header into your project. Then name your plugin in the menu file:
 
@@ -166,6 +166,21 @@ extern "C" __declspec(dllexport) const char* ModMenu_ModVersion() { return "1.2.
 ```
 
 Without it, the title uses `Version=` from the menu file.
+
+### 4. Buttons: `ModMenu_ButtonPressed`
+
+```cpp
+extern "C" __declspec(dllexport) int ModMenu_ButtonPressed(const char* section, const char* key, char* message,
+                                                           int messageSize) {
+    // The player clicked [Button: section/key] (after "Yes" if it has Confirm=). Runs on the render thread:
+    // keep it short. Write a short answer for the player, and return 1 if it worked, 0 if not.
+    if (strcmp(key, "Restock") == 0) { Restock(); snprintf(message, messageSize, "Restocked"); return 1; }
+    return 0;
+}
+```
+
+The answer shows next to the button for a few seconds (gold if it worked). Before the call the menu saves the
+player's changes; after it, it reads your ini again, so lines the button added or removed show at once.
 
 ### Knowing when the menu is open
 

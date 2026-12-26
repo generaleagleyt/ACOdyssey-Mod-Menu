@@ -3,7 +3,7 @@
 The Mod Menu is one settings window for every Assassin's Creed Odyssey mod that has an ini file. Players open it
 with **End** key at any time once a save is loaded (during play or in a game menu), or from the **Esc** menu (the **MODS** button,
 in top right corner). During play the game keeps running behind it, so a setting that changes what the player sees (the
-camera, a HUD) can be watched live; the "Editing view" button changes the menu's layout to not obscure the view.
+camera, a HUD) can be watched live; the editing view's buttons (Bottom, Top, Left, Right) change the menu's layout to not obscure the view.
 
 Your mod gets its own entry in the list on the left, with your pages under it. When the player changes a value,
 the Mod Menu writes it into **your** ini file, the same way a player would make an edit with Notepad. Your mod keeps reading its
@@ -51,9 +51,9 @@ Help=Off = the mod does nothing.
 |---|---|---|
 | `Bool` | `1` or `0` | a checkbox |
 | `Number` | a decimal number (`0.5`) | a box you drag left/right (double-click to type a number); give `Min` and `Max` |
-| `Whole` | a whole number (`12`) | the same, in whole steps; with `Choices=` in the menu file, a drop-down list of names instead (`Menu file reference.md`) |
+| `Whole` | a whole number (`12`) | the same, in whole steps; with `Choices=` in the menu file, a drop-down list of names instead, with previous / next arrows, a search box when long and optional `#` headings (`Menu file reference.md`) |
 | `Color` | `RRGGBB` in hex (`C9A55A`) | a colour picker |
-| `Key` | a key name (`F8`, `End`, `Num4`, `Mouse4`...) | a button: click it, then press the new key |
+| `Key` | a key name (`F8`, `End`, `Num4`, `NumMinus`, `Mouse4`...) | a button: click it, then press the new key |
 | `Pad` | a gamepad button: `A`, `B`, `X`, `Y`, `LB`, `RB`, `LT`, `RT`, `Back`, `Start`, `LS`, `RS`, `DpadUp`, `DpadDown`, `DpadLeft`, `DpadRight`, or `None` (PlayStation names such as `Cross` or `L1` are read too) | a button: click it, then press the button on the gamepad (Delete sets None). Names and bits: `PadButtons.h` (next to `ModMenuAPI.h`). Your plugin reads the pad itself (XInput) |
 | `Text` | a line of text (`Low shoulder`) | a box the player clicks and types into; saved on Enter, without `=`, `[`, `]`, `;` (`MaxLength=`, default 60) |
 
@@ -181,6 +181,12 @@ if (!ModMenu_IsOpenNow() && KeyPressed(g_toggleKey)) ...
 If your plugin changes its own ini while the menu may be open (it imported a preset, say), call ModMenu.asi's
 `ModMenu_Refresh("Your Mod Name")` export (look it up with `GetProcAddress`): the menu saves the player's pending
 changes and shows the new values on its next frame. A `[Button]`'s plugin call needs no refresh: the menu does it.
+
+To know which page the player is looking at (Mod Menu 1.2.0, API version 2), ask ModMenu.asi's
+`ModMenu_ShownPage(mod, modSize, page, pageSize)` export from any thread: it returns 0 while the menu is closed (or
+no page is chosen yet), 1 while it is open over a game menu and 2 while it is open during play, and writes the mod's
+`[Mod] Name=` and the page's name. Character Editor uses it to bring the camera close to the hero's face while its Look
+page is shown.
 
 The Mod Menu already keeps key presses, mouse clicks and the mouse wheel away from the game while it is open
 (during play also mouse movement and the gamepad), so the game itself doesn't react. Your plugin reads keys its own

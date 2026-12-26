@@ -1,6 +1,6 @@
 #pragma once
 // The game's own states of a character, as its AI asks them: "is the player in a dialogue?" and the like.
-// (Knowledge Library: "Knowing what the player is doing". First written for True First Person Camera 0.3.1;
+// (First written for True First Person Camera 0.3.1;
 // game-confirmed 2026-12-11: state 0x4C goes on and off with every conversation.)
 //
 // How (Steam 1.5.6): every character has a state object (the game finds it from the character through one of its

@@ -23,6 +23,10 @@ const NamedKey kNamedKeys[] = {
     {"Shift", VK_SHIFT},   {"Ctrl", VK_CONTROL},      {"Alt", VK_MENU},
     {"LButton", VK_LBUTTON}, {"LeftMouse", VK_LBUTTON}, {"RButton", VK_RBUTTON}, {"RightMouse", VK_RBUTTON},
     {"MButton", VK_MBUTTON}, {"MiddleMouse", VK_MBUTTON}, {"Mouse4", VK_XBUTTON1}, {"Mouse5", VK_XBUTTON2},
+    // The number pad's other keys (Character Editor's key is NumMinus); then other spellings players or mods use.
+    {"NumMinus", VK_SUBTRACT}, {"NumPlus", VK_ADD}, {"NumMultiply", VK_MULTIPLY}, {"NumDivide", VK_DIVIDE},
+    {"NumDecimal", VK_DECIMAL}, {"Num-", VK_SUBTRACT}, {"Num+", VK_ADD}, {"Num*", VK_MULTIPLY}, {"Num/", VK_DIVIDE},
+    {"Num.", VK_DECIMAL}, {"NumpadMinus", VK_SUBTRACT}, {"NumpadPlus", VK_ADD}, {"Numpad-", VK_SUBTRACT}, {"Numpad+", VK_ADD},
 };
 
 }  // namespace

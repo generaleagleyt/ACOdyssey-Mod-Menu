@@ -49,7 +49,9 @@ One line of your ini: `Key=` in `[Section]`.
 | `Default` | Written as in the ini (`1`, `0.5`, `C9A55A`, `F8`). Used by "Restore defaults on this page", and shown when the ini has no such line. |
 | `Format` | How the number is shown, printf style: `%.2f` (2 decimals), `%.0f min`, `%d dr`, `%.1f%%` (a % sign). Default `%.2f` / `%d`. |
 | `Step` | How much the value changes per pixel when dragged (the player's "Drag speed" setting scales it). Default: the range / 1000. |
-| `Choices` | `Whole` only: shows a drop-down list of names instead of a number. `Choices=Easy \| Normal \| Hard` (names between `\|`): the first name is the value `Min` (or 0 without a range), the next one `Min`+1... `Choices=[Section]`: the names of that ini section's lines, in file order (a list of presets, say), read again every time the menu opens. A value with no name is shown as its number. |
+| `Choices` | `Whole` only: shows a drop-down list of names instead of a number, with an arrow on each side to step to the previous / next name. `Choices=Easy \| Normal \| Hard` (names between `\|`): the first name is the value `Min` (or 0 without a range), the next one `Min`+1... `Choices=[Section]`: the names of that ini section's lines, in file order (a list of presets, say), read again every time the menu opens. A value with no name is shown as its number. Long lists get a search box, and a list can have headings: see "Drop-down lists" below. |
+| `Palette` | `1` = the open list shows its colours as squares: see "Colour squares" below. Needs Mod Menu 1.2.0. |
+| `Beside` | `1` = drawn on the line of the setting above it, in a column of its own whose title is this setting's `Label` (a colour's brightness, say). Needs Mod Menu 1.2.0; older ones give it its own line. |
 | `MaxLength` | `Text` only: the most characters the player can type (bytes, UTF-8). Default 60, at most 250. |
 | `Restart` | `1` = takes effect only after the game restarts (gets a `*`). |
 | `Independent` | `1` = stays changeable while the page's `Switch` is off (for a setting that works without the feature). |
@@ -57,6 +59,88 @@ One line of your ini: `Key=` in `[Section]`.
 Numbers (`Number`, `Whole`) are dragged left and right, or double-clicked to type a value (Enter keeps it, Esc
 cancels; it is kept inside `Min`..`Max`). A `Text` setting is a box the player clicks and types into; the text is
 written when they press Enter or click elsewhere, without `=`, `[`, `]`, `;` or control characters.
+
+### Drop-down lists (`Choices`)
+
+- **Stepping**: the ◀ and ▶ arrows beside the list step to the previous / next name; holding one keeps stepping
+  (slowly). The Left and Right keys do the same for the list under the pointer, or else the last list used (it
+  has a gold frame); so does the gamepad's D-pad while the menu is open during play. The arrows stop at the first
+  and last name. Every step is a change, saved and handed to your plugin like a name picked from the list, so a
+  plugin that applies the setting at once (a skin, a preset) shows each name as the player steps through.
+- **Search**: a list with more than 15 names gets a search box at the top when it opens. The player types part of
+  a name ("barn") and only matching names stay, under their headings; a heading that matches keeps all its names.
+  Enter picks the first one shown.
+- **Headings**: an entry starting with `#` is a heading, shown as a divider the player can't pick. It **takes no
+  number**: the names around it keep theirs. In a `Choices=[Section]` list, write it as its own line,
+  `# Named characters` (an `=` after it is allowed and ignored); in a `Choices=` line, as an entry between `|`:
+  `Choices=Own look | # Named characters | Barnabas | Myrrine`. A `#` alone is a plain line. Headings need Mod
+  Menu 1.2.0; 1.0.x took `#` lines of a section for comments, so a `Choices=[Section]` list with headings keeps
+  the right numbers there too (without the dividers). Your own plugin must skip the `#` lines the same way if it
+  reads that list.
+
+```ini
+[KassandraSkins]
+Own look=0
+# Named characters
+Barnabas=1
+Myrrine=2
+# Townsfolk
+Fisherman=3
+```
+
+Here `Barnabas` is 1, `Myrrine` 2 and `Fisherman` 3, as they would be without the headings.
+
+### Colour squares (`Palette=1`)
+
+In a `Choices=[Section]` list, a name can carry a colour after its number: `Name=<number>, RRGGBB`. With
+`Palette=1` the open list shows those names as squares, one row per heading (the heading is the row's title), and
+the names without a colour as an ordinary list on the left. Pointing at a square shows its name. The list stays open
+after a click on a square, so the player can try several; a click elsewhere or Esc closes it.
+
+```ini
+[ShirtColours]
+Default=0
+# Ready-made
+Athenian=1
+# Red
+Red, pale=2, D9A9A9
+Red, full=3, D94F4F
+# Blue
+Blue, pale=4, A9B4D9
+Blue, full=5, 4F6BD9
+```
+
+Needs Mod Menu 1.2.0; older ones show a plain list with the same numbers.
+
+## `[Group: <name>]`
+
+Gathers the settings after it under a title the player can click to fold or unfold them. A group ends at the next
+`[Group]`, `[Heading]` or `[Page]`; a `[Group]` without a name only ends the one before it. A folded title shows what is changed
+inside.
+
+| Field | Meaning |
+|---|---|
+| `Open` | `1` = unfolded when the page is first shown. Default: folded. |
+| `Help` | Shown when the player points at the title. |
+
+```ini
+[Group: Cloth]
+Open=1
+
+[Setting: Clothes/ShirtColour]
+Label=Shirt
+Choices=[ShirtColours]
+Palette=1
+
+[Setting: Clothes/ShirtBrightness]
+Label=Brightness
+Choices=[Brightness]
+Beside=1
+
+[Group]
+```
+
+Needs Mod Menu 1.2.0; older ones show the same settings without titles.
 
 ## `[Button: <Section>/<Key>]`
 
@@ -69,11 +153,32 @@ and key are only names handed to your plugin; they need not exist in your ini.
 | `Label` | The text on the button. Default: the key. |
 | `Help` | Shown when the player points at the button. |
 | `Confirm` | A yes/no question asked first (for anything that can't be undone, like "Delete this preset?"). |
+| `Beside` | `1` = at the right end of the line of the setting above it, with no column title. Several `Beside=1` buttons after one setting stand side by side in file order; after a button, they join that button's line. Where the window is too narrow (the editing view along a side), they go on the line under the setting. A `Beside=1` button right under anything else (a heading, a note, a table, a group's title) gets its own line, and ModMenu.log names it. Needs Mod Menu 1.2.0; older ones give each button its own line. |
 
 Before calling your plugin, the menu saves every change the player made; afterwards it reads your ini again, so
 lines your plugin added or removed (a new name in a `Choices=[Section]` list, a new table row) show at once. Your
 plugin's short answer (up to 255 characters) is shown beside the button for a few seconds, gold if it worked,
-red-brown if it didn't.
+red-brown if it didn't. A `Beside=1` button's answer shows on the line under its row.
+
+```ini
+[Setting: General/Preset]
+Label=Preset
+Choices=[Presets]
+
+[Button: Presets/Load]
+Label=Load
+Beside=1
+
+[Button: Presets/Overwrite]
+Label=Overwrite
+Confirm=Save the current look over this preset?
+Beside=1
+
+[Button: Presets/Delete]
+Label=Delete
+Confirm=Delete this preset?
+Beside=1
+```
 
 ## `[Heading]` and `[Note]`
 

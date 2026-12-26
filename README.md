@@ -23,8 +23,11 @@ the ini as before.
 - [include/ModMenuAPI.h](include/ModMenuAPI.h) and [include/PadButtons.h](include/PadButtons.h): the plugin
   interface (copy them into your project; nothing to link).
 
-Setting types: on/off, numbers (drag or type), whole numbers or drop-down lists, colours, keys, gamepad buttons,
-text, and tables for list-style ini sections; plus buttons that call your plugin.
+Setting types: on/off, numbers (drag or type), whole numbers or drop-down lists (with headings, step arrows and a
+search box for long ones), colours (also as rows of colour squares), keys, gamepad buttons, text, and tables for
+list-style ini sections; plus buttons that call your plugin. A page can gather its settings in groups that fold,
+and put two settings on one line. Other plugins can ask which page the menu shows (`ModMenu_ShownPage`), for
+example to bring the camera close while a look page is open.
 
 ## Building
 
@@ -36,8 +39,11 @@ cmake -B build -A x64
 cmake --build build --config Release
 ```
 
-`build\Release\ModMenu.asi` is the plugin; `build\Release\MenuFileTest.exe` checks the menu-file reader and the
-ini writer without the game. `scripts\make-release.ps1` builds the release zip in `dist\`.
+`build\Release\ModMenu.asi` is the plugin; `build\Release\MenuFileTest.exe <folder>` checks the menu-file reader
+and the ini writer without the game. `<folder>\ModMenu\` holds Survival Mode's menu file and
+`docs\example\Example Mod.ini`; `<folder>` holds their inis: Survival Mode's `Survival.ini` with its default values
+(as Survival Mode writes it on its first start) and `docs\example\ExampleMod.ini`. The test writes into the folder,
+so give it a copy. `scripts\make-release.ps1` builds the release zip in `dist\`.
 
 `kit\` is a copy of the ACO Mod Kit, the code shared by the author's ACO mods (game window, overlay, input, game
 events). `fetch-deps.ps1` downloads the two libraries it uses into `kit\external\`.

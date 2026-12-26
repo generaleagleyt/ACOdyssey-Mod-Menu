@@ -16,6 +16,13 @@ enum class Type { Unknown, Bool, Number, Whole, Color, Key, Keep, Flag, Pad, Tex
 constexpr int kTextMaxDefault = 60;   // a Text setting's MaxLength when the menu file gives none (bytes, UTF-8)
 constexpr int kTextMaxLimit = 250;    // ...and the most it may be
 
+// A heading inside a Choices list: a "#" entry ("# Named characters" in the [Section], or "#Named characters" between
+// the | of an inline list). Shown as a divider the player can't pick; it takes no number.
+struct ChoiceHeading {
+    size_t before = 0;  // it comes before this name (an index into Item::choices)
+    std::string text;   // "" = a plain line
+};
+
 // One column of a table (a table row is one ini line "Name=value, value, word").
 struct Column {
     std::string label, help, format, word;  // word: what a Flag column writes when ticked
@@ -33,11 +40,14 @@ struct Row {
     bool dirty = false;
 };
 
+constexpr int kNoColor = -1;  // Item::choiceColors: this name has no colour square
+
 struct Item {
-    enum Kind { Setting, Table, Heading, Note, Button } kind = Setting;
+    enum Kind { Setting, Table, Heading, Note, Button, Group } kind = Setting;
     std::string label, help;  // Heading/Note: the text is in label
     // Button: section/key are its names (passed to the plugin); Confirm= asks this yes/no question first
     std::string confirm;
+    bool open = false;  // Group: unfolded when the page is first shown (Open=1). A Group with no text ends the one before it
     int maxLength = kTextMaxDefault;  // Text setting
     // Setting
     std::string section, key;
@@ -51,8 +61,13 @@ struct Item {
     bool restart = false;
     bool independent = false;  // Independent=1: not greyed out when the page's Switch is off
     // Choices= on a whole-number setting: shown as a drop-down list of names; the first name is the value Min (or 0)
-    std::vector<std::string> choices;  // the names (from the menu file, or read from choicesFrom)
+    std::vector<std::string> choices;  // the names (from the menu file, or read from choicesFrom), headings left out
+    std::vector<ChoiceHeading> choiceHeadings;  // the list's headings, in order
     std::string choicesFrom;           // "Choices=[Section]": the names of that ini section's lines, in file order
+    std::vector<int> choiceColors;     // per name: its colour square, 0xRRGGBB ("Name=1, A03020" in the [Section]), or kNoColor; empty = none has one
+    bool palette = false;              // Palette=1: the open list shows the names with a colour as squares in rows, a row per heading
+    bool beside = false;               // Beside=1: drawn on the line of the setting above it (its Label is the column's title);
+                                       //   a Button: at the right end of the line of the setting or button above it
     double value = 0;       // Bool 0/1, Number, Whole, Color (0xRRGGBB), Key (virtual-key code), Pad (button bit)
     std::string text;       // Text: the value; Unknown type: the raw value, shown as is
     bool dirty = false;

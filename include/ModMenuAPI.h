@@ -1,5 +1,5 @@
 /*
- * ACO Mod Menu - plugin interface, API version 1.
+ * ACO Mod Menu - plugin interface, API version 2 (1.2.0: ModMenu_ShownPage).
  *
  * You do NOT need this file to put your mod in the Mod Menu: a menu file in plugins\ModMenu\ is enough
  * (see "Adding your mod.txt"). This header is for mods with their own .asi/.dll that want more:
@@ -20,7 +20,7 @@
 extern "C" {
 #endif
 
-#define MODMENU_API_VERSION 1
+#define MODMENU_API_VERSION 2
 
 /* Setting types (ModMenuSetting.type), and how each is written in your ini. */
 enum {
@@ -88,10 +88,17 @@ typedef int (*ModMenu_ButtonPressedFn)(const char* section, const char* key, cha
  *                                   you changed your own ini while the menu may be open (from any thread): the
  *                                   menu saves the player's pending changes and reads that mod's values again
  *                                   on its next frame. modName = [Mod] Name= of your menu file; NULL or "" = all
+ *   int ModMenu_ShownPage(char* mod, int modSize, char* page, int pageSize);
+ *                                   (API version 2, Mod Menu 1.2.0) which page the open menu shows, from any
+ *                                   thread: 0 = closed or no page chosen yet, 1 = open over a game menu, 2 = open
+ *                                   during play. Writes [Mod] Name= and the page's [Page: name] (UTF-8, cut to
+ *                                   fit; "" when 0). E.g. a mod that frames the hero while its look page is shown.
+ *                                   Cheap: ask it every frame if you like.
  */
 typedef int (*ModMenu_ApiVersionFn)(void);
 typedef int (*ModMenu_IsOpenFn)(void);
 typedef void (*ModMenu_RefreshFn)(const char* modName);
+typedef int (*ModMenu_ShownPageFn)(char* mod, int modSize, char* page, int pageSize);
 
 #ifdef _WIN32
 #ifndef MODMENU_NO_HELPERS

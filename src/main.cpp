@@ -14,7 +14,7 @@
 #include "startup.h"
 #include "ui.h"
 
-#define MODMENU_VERSION "1.0.1"
+#define MODMENU_VERSION "1.2.0"
 
 namespace {
 
@@ -61,6 +61,9 @@ DWORD WINAPI InitThread(LPVOID) {
 extern "C" __declspec(dllexport) int ModMenu_ApiVersion() { return MODMENU_API_VERSION; }
 extern "C" __declspec(dllexport) int ModMenu_IsOpen() { return ui::IsOpen() ? 1 : 0; }
 extern "C" __declspec(dllexport) void ModMenu_Refresh(const char* modName) { ui::RequestRefresh(modName); }
+extern "C" __declspec(dllexport) int ModMenu_ShownPage(char* mod, int modSize, char* page, int pageSize) {
+    return ui::ShownPage(mod, modSize, page, pageSize);
+}
 
 // ---- The Mod Menu's own settings, shown through the same interface as any mod's ----
 extern "C" __declspec(dllexport) const char* ModMenu_ModVersion() { return MODMENU_VERSION; }

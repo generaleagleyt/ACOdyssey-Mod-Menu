@@ -22,8 +22,9 @@ add_library(ModMenu SHARED
     src/menufile.cpp
     src/menuevents.cpp
     src/padblock.cpp
-    src/ui.cpp)
-aco_kit_use(ModMenu log sigscan startup overlay input gameevents)
+    src/ui.cpp
+    src/zoom.cpp)
+aco_kit_use(ModMenu log sigscan startup overlay input gameevents camdata camhold)
 target_include_directories(ModMenu PRIVATE include)
 target_compile_definitions(ModMenu PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
 target_compile_options(ModMenu PRIVATE /W4 /utf-8)

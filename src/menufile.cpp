@@ -18,6 +18,8 @@ namespace {
 constexpr wchar_t kMissing[] = L"\x1";      // GetPrivateProfileString default = "not in the file"
 constexpr const char* kDefaultPage = "Settings";
 constexpr size_t kSectionBuffer = 64 * 1024;  // characters read for one ini section (tables)
+constexpr size_t kColorDigits = 6;           // a colour: RRGGBB
+constexpr char kChoiceHeadingMark = '#';     // a Choices entry (or a line of a Choices=[Section]) starting with it is a heading
 
 std::string Trim(const std::string& s) {
     size_t a = s.find_first_not_of(" \t"), b = s.find_last_not_of(" \t");
@@ -52,6 +54,12 @@ std::vector<std::string> SplitChoices(const std::string& s) {
         at = bar + 1;
     }
     return out;
+}
+
+// One entry of a Choices list: a "#..." entry is a heading before the next name, anything else a name.
+void AddChoice(Item& it, const std::string& entry) {
+    if (!entry.empty() && entry[0] == kChoiceHeadingMark) it.choiceHeadings.push_back({it.choices.size(), Trim(entry.substr(1))});
+    else it.choices.push_back(entry);  // (even "": a line "=1" has always taken a number)
 }
 
 std::vector<std::string> SplitList(const std::string& s) {
@@ -162,7 +170,7 @@ Mod Parse(const std::wstring& path, const std::wstring& pluginsDir) {
     const std::wstring base = path.substr(path.find_last_of(L"\\/") + 1);
     m.name = Utf8(base.substr(0, base.find_last_of(L'.')));
     const std::string text = ReadFileUtf8(path);
-    enum Block { None, ModB, PageB, SettingB, TableB, ColumnB, TextB, ButtonB } block = None;
+    enum Block { None, ModB, PageB, SettingB, TableB, ColumnB, TextB, ButtonB, GroupB } block = None;
     Item* item = nullptr;
     Column* column = nullptr;
     int lineNo = 0;
@@ -235,6 +243,13 @@ Mod Parse(const std::wstring& path, const std::wstring& pluginsDir) {
                 it.label = name;
                 CurrentPage(m).items.push_back(it);
                 item = &CurrentPage(m).items.back();
+            } else if (Same(kind, "Group")) {
+                block = GroupB;
+                Item it;
+                it.kind = Item::Group;
+                it.label = name;
+                CurrentPage(m).items.push_back(it);
+                item = &CurrentPage(m).items.back();
             } else {
                 problem("unknown block [" + inner + "]");
                 block = None;
@@ -271,10 +286,14 @@ Mod Parse(const std::wstring& path, const std::wstring& pluginsDir) {
                 else if (Same(k, "Step")) item->step = static_cast<float>(num);
                 else if (Same(k, "Restart")) item->restart = num != 0;
                 else if (Same(k, "Independent")) item->independent = num != 0;
+                else if (Same(k, "Palette")) item->palette = num != 0;
+                else if (Same(k, "Beside")) item->beside = num != 0;
                 else if (Same(k, "MaxLength")) item->maxLength = std::clamp(static_cast<int>(num), 1, kTextMaxLimit);
                 else if (Same(k, "Choices")) {
+                    item->choices.clear();
+                    item->choiceHeadings.clear();
                     if (v.size() > 2 && v.front() == '[' && v.back() == ']') item->choicesFrom = Trim(v.substr(1, v.size() - 2));
-                    else item->choices = SplitChoices(v);
+                    else for (const std::string& e : SplitChoices(v)) AddChoice(*item, e);
                 }
                 else used = false;
                 break;
@@ -308,10 +327,17 @@ Mod Parse(const std::wstring& path, const std::wstring& pluginsDir) {
                 if (Same(k, "Text")) item->label = Unescape(v);
                 else used = false;
                 break;
+            case GroupB:
+                if (Same(k, "Text")) item->label = Unescape(v);
+                else if (Same(k, "Help")) item->help = Unescape(v);
+                else if (Same(k, "Open")) item->open = num != 0;
+                else used = false;
+                break;
             case ButtonB:
                 if (Same(k, "Label")) item->label = Unescape(v);
                 else if (Same(k, "Help")) item->help = Unescape(v);
                 else if (Same(k, "Confirm")) item->confirm = Unescape(v);
+                else if (Same(k, "Beside")) item->beside = num != 0;
                 else used = false;
                 break;
             case PageB:
@@ -338,6 +364,16 @@ Mod Parse(const std::wstring& path, const std::wstring& pluginsDir) {
     const std::wstring ini = Wide(m.iniName);
     const bool absolute = ini.size() > 1 && (ini[1] == L':' || ini[0] == L'\\' || ini[0] == L'/');
     m.ini = absolute ? ini : pluginsDir + ini;
+    // A Beside=1 button stands on the line of the setting or button above it: it needs one.
+    for (Page& pg : m.pages)
+        for (size_t i = 0; i < pg.items.size(); ++i) {
+            Item& it = pg.items[i];
+            if (it.kind != Item::Button || !it.beside) continue;
+            const Item::Kind above = i > 0 ? pg.items[i - 1].kind : Item::Heading;
+            if (above == Item::Setting || above == Item::Button) continue;
+            m.problems.push_back("[Button: " + it.section + "/" + it.key + "] Beside=1: no setting or button above it on its page; it gets its own line");
+            it.beside = false;
+        }
     // Columns: a Flag column needs a word; a table needs at least one column.
     for (Page& pg : m.pages)
         for (Item& it : pg.items) {
@@ -409,20 +445,59 @@ std::string ReadRaw(const Mod& m, const std::string& section, const std::string&
     return *found ? Trim(Utf8(buf)) : std::string();
 }
 
-// "key=value" lines of a section, in file order.
-std::vector<std::pair<std::string, std::string>> ReadSection(const Mod& m, const std::string& section) {
+// The lines of a section, in file order, as Windows gives them (trimmed; ";" comments already left out).
+std::vector<std::string> SectionLines(const Mod& m, const std::string& section) {
     std::vector<wchar_t> buf(kSectionBuffer);
     const DWORD n = GetPrivateProfileSectionW(Wide(section).c_str(), buf.data(), static_cast<DWORD>(buf.size()), m.ini.c_str());
-    std::vector<std::pair<std::string, std::string>> out;
+    std::vector<std::string> out;
     for (DWORD i = 0; i < n;) {
         const std::wstring line = buf.data() + i;
         i += static_cast<DWORD>(line.size()) + 1;
-        if (line.empty() || line[0] == L';' || line[0] == L'#') continue;
-        const size_t eq = line.find(L'=');
-        if (eq == std::wstring::npos) continue;
-        out.push_back({Trim(Utf8(line.substr(0, eq))), Trim(Utf8(line.substr(eq + 1)))});
+        if (!line.empty()) out.push_back(Trim(Utf8(line)));
     }
     return out;
+}
+
+// "key=value" lines of a section, in file order (comments starting with ; or # left out).
+std::vector<std::pair<std::string, std::string>> ReadSection(const Mod& m, const std::string& section) {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const std::string& line : SectionLines(m, section)) {
+        if (line.empty() || line[0] == ';' || line[0] == '#') continue;
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        out.push_back({Trim(line.substr(0, eq)), Trim(line.substr(eq + 1))});
+    }
+    return out;
+}
+
+// The colour of a list's line, "1, A03020" -> 0xA03020 (kNoColor = it has none).
+int ChoiceColor(const std::string& value) {
+    const std::vector<std::string> parts = SplitList(value);
+    if (parts.size() < 2 || parts[1].size() != kColorDigits) return kNoColor;
+    char* end = nullptr;
+    const unsigned long v = std::strtoul(parts[1].c_str(), &end, 16);
+    return end && !*end ? static_cast<int>(v) : kNoColor;
+}
+
+// A Choices=[Section] list: each line's name, and its "#" lines as headings ("# Named characters", with or without
+// "=" after it). Mod Menu 1.0.x took # lines for comments, so a list with headings keeps its numbers there too.
+void ReadChoices(const Mod& m, Item& it) {
+    it.choices.clear();
+    it.choiceHeadings.clear();
+    it.choiceColors.clear();
+    std::vector<int> colors;
+    bool any = false;
+    for (const std::string& line : SectionLines(m, it.choicesFrom)) {
+        if (line.empty() || line[0] == ';') continue;
+        const size_t eq = line.find('=');
+        if (line[0] == kChoiceHeadingMark) AddChoice(it, Trim(line.substr(0, eq)));
+        else if (eq != std::string::npos) {
+            AddChoice(it, Trim(line.substr(0, eq)));
+            colors.push_back(ChoiceColor(line.substr(eq + 1)));
+            any |= colors.back() != kNoColor;
+        }
+    }
+    if (any && colors.size() == it.choices.size()) it.choiceColors = colors;
 }
 
 // One setting's text -> its value (false = not a valid value of that type).
@@ -625,10 +700,7 @@ void ReadValues(Mod& m) {
                 const std::string raw = ReadRaw(m, it.section, it.key, &found);
                 it.text = raw;
                 double v = 0;
-                if (!it.choicesFrom.empty()) {  // the names of another section's lines (they may have changed)
-                    it.choices.clear();
-                    for (const auto& [k, ignored] : ReadSection(m, it.choicesFrom)) it.choices.push_back(k);
-                }
+                if (!it.choicesFrom.empty()) ReadChoices(m, it);  // the names of another section's lines (they may have changed)
                 if (it.type == Type::Unknown) continue;
                 if (it.type == Type::Text) {
                     it.text = CleanText(found ? raw : it.hasDefault ? it.def : std::string(), it.maxLength);

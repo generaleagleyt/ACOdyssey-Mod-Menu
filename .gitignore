@@ -12,3 +12,4 @@ DEVNOTES.md
 
 # Ships inside the release zip (goes to Nexus, not GitHub)
 release/README.txt
+release/Nexus notes.md

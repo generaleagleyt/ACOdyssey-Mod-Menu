@@ -53,7 +53,7 @@ const Entry kEntries[] = {
     {"Button", "Height", MODMENU_NUMBER, 0.01, 1, "0.045", nullptr, nullptr, &OwnConfig::buttonHeight},
     {"EditView", "Width", MODMENU_NUMBER, 0.2, 1, "0.62",
      "the editing view (the Editing view button): one page in a low window, so the middle of the screen stays free. "
-     "Its size, as shares of the screen",
+     "Its size, as shares of the screen (the Top button's window has the same size)",
      nullptr, &OwnConfig::editWidth},
     {"EditView", "Height", MODMENU_NUMBER, 0.1, 1, "0.3", nullptr, nullptr, &OwnConfig::editHeight},
     {"EditView", "X", MODMENU_NUMBER, 0, 1, "0.5", "where the middle of its bottom edge sits, as shares of the screen", nullptr,

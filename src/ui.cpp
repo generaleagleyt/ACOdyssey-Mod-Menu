@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <vector>
 
@@ -19,6 +20,7 @@
 #include "menufile.h"
 #include "overlay.h"
 #include "padblock.h"
+#include "zoom.h"
 
 namespace ui {
 namespace {
@@ -63,6 +65,53 @@ constexpr float kButtonMessageSec = 5.0f;       // a [Button]'s answer stays thi
 constexpr unsigned kProblemColor = 0xD9826B;    // a [Button] that failed: its answer's colour
 constexpr unsigned kOffPageColor = 0x8C8471;    // a page whose feature is switched off, in the page list
 constexpr float kSwitchGapEm = 0.25f;           // space under a page's switch, above the line
+// Drop-down lists (Choices=): arrows, keys, search box, headings
+constexpr int kChoiceSearchFrom = 15;           // a list with more names than this gets a search box at the top
+constexpr int kChoiceListRows = 15;             // ...and shows this many rows when open, then scrolls
+constexpr int kChoiceSearchMax = 60;            // characters in the search box
+constexpr unsigned kChoiceHeadingColor = kGoldColor;  // headings inside a list ("#" lines)
+constexpr float kStepGapEm = 0.2f;              // space between a list and its arrows (text heights)
+constexpr bool kStepWraps = false;              // an arrow past the last name: stop there (false) or go on at the first (true)
+constexpr float kStepRepeatDelaySec = 0.5f;     // holding an arrow (button, key or D-pad): the first repeat after this long
+constexpr float kStepRepeatEverySec = 0.33f;    // ...then one step this often (0 = one step per press)
+constexpr int kStepKeyPrev = VK_LEFT;           // keys that step the list under the pointer (or the last one used)
+constexpr int kStepKeyNext = VK_RIGHT;
+constexpr unsigned kStepPadPrev = 0x0004;       // ...gamepad buttons that do the same during play (PadButtons.h: DpadLeft)
+constexpr unsigned kStepPadNext = 0x0008;       // (DpadRight)
+
+// Colour squares (a list's names with a colour) and the palette (Palette=1: the open list as rows of squares)
+constexpr float kSquareEm = 1.15f;              // a square in the palette (text heights)
+constexpr float kSquareGapEm = 0.18f;
+constexpr float kPreviewSquareShare = 0.62f;    // the square in the closed list's box (share of the box's height)
+constexpr float kSquareLineEm = 0.12f;          // the frame of the square in use, and of the one under the pointer
+constexpr unsigned kSquareEdgeColor = 0x11191D; // every square's thin edge
+constexpr int kPaletteColumns = 2;              // the rows of squares stand in this many columns
+constexpr int kPaletteRowSquares = 4;           // squares in a row, then the next line
+constexpr float kPaletteColumnGapEm = 1.2f;
+constexpr bool kPaletteStaysOpen = true;        // picking a colour leaves the palette open (watch the game, pick the next)
+// Groups ([Group]: settings under a title that folds)
+constexpr float kGroupIndentEm = 0.9f;          // a group's settings stand this far in
+constexpr float kGroupGapEm = 0.15f;            // space above a group's title
+// Two settings on one line (Beside=1): the shares of the page's width
+constexpr float kPairLabelShare = 0.30f, kPairValueShare = 0.42f, kPairBesideShare = 0.28f;
+// Buttons at the right end of a setting's line ([Button] with Beside=1 after a setting)
+constexpr float kButtonRowLabelShare = 0.32f;   // the setting's name: this share of what the buttons leave
+constexpr float kButtonRowMinControlEm = 8.0f;  // the setting's box needs at least this much room (text heights),
+                                                // else the buttons go on the line under the setting
+// The editing view (one page, so the game can be watched while it is changed): at the bottom (its size and place
+// are in ModMenu.ini [EditView]), at the top (the same size, as far from the top edge as the bottom one is from the
+// bottom edge), or as a narrow window along the left or right side:
+constexpr float kSideViewWidthEm = 24.0f;       // a side view's width (text heights)...
+constexpr float kSideViewMaxShare = 0.45f;      // ...but at most this share of the screen's width
+constexpr float kSideViewHeight = 0.80f;        // its height (share of the screen's height)
+constexpr float kSideViewMiddleY = 0.50f;       // where its middle sits, down the screen (share of the height)
+constexpr float kSideViewMargin = 0.015f;       // its gap from the screen's side (share of the screen's height)
+constexpr float kSideLabelShare = 0.45f;        // the setting names' share of a side view's width
+constexpr float kFooterGapEm = 1.0f;            // the footer: least room between "Restore defaults" and the view buttons
+constexpr float kFooterButtonPadEm = 1.0f;      // ...room on each side of a view button's or Close's text
+constexpr float kModListMaxShare = 0.85f;       // the editing view's list of mods (from "MODS" in its title): at most
+                                                // this share of the screen's height, then it scrolls
+constexpr float kModListEdgeGap = 0.01f;        // ...and keeps this gap (share of the screen height) to the screen's edges
 
 constexpr const char* kTitleFmt = "MODS  \xE2\x80\xBA  %s%s%s###modmenu";
 constexpr const char* kButtonText = "MODS";
@@ -81,17 +130,29 @@ constexpr const char* kNoMods = "No mods to show. Mods add themselves with a fil
 constexpr const char* kMsgOpenFromMenu = "Open the Esc menu or the map first, then press %s for the mod settings";
 constexpr const char* kMsgLoadFirst = "Load a save first: the mod settings open from the Esc menu or the map";
 constexpr const char* kMsgLoading = "The mod settings open once the loading screen is over";
-constexpr const char* kEditViewButton = "Editing view";
-constexpr const char* kEditViewHelp = "A low window at the bottom of the screen with only this page, so you can watch the game while you change it.";
+constexpr const char* kEditViewLabel = "Editing view:";  // a text before the editing view's places
+constexpr const char* kEditViewHelp = "Only this page, in a smaller window, so you can watch the game while you change it.";
+constexpr const char* kBottomViewButton = "Bottom";
+constexpr const char* kBottomViewHelp = "The editing view: a low window at the bottom of the screen with only this page, so you can watch the game while you change it.";
+constexpr const char* kTopViewButton = "Top";
+constexpr const char* kTopViewHelp = "The editing view at the top of the screen: only this page, so you can watch the game while you change it.";
+constexpr const char* kLeftViewButton = "Left";
+constexpr const char* kLeftViewHelp = "The editing view as a narrow window along the left side of the screen.";
+constexpr const char* kRightViewButton = "Right";
+constexpr const char* kRightViewHelp = "The editing view as a narrow window along the right side of the screen.";
 constexpr const char* kFullViewButton = "Full view";
 constexpr const char* kFullViewHelp = "Back to the full window with every mod and page.";
 constexpr const char* kPickMod = "Pick a mod on the left to see its settings.";
 constexpr float kArrowEm = 0.32f;               // size of the open/closed arrow before a mod's name (font sizes)
 constexpr const char* kRowHeader = "";
-constexpr const char* kTypeHelp = "Double-click to type a value (Enter keeps it, Esc cancels). Hold Shift while dragging for fine steps.";
+constexpr const char* kTypeHelp = "Double-click to type a value (Enter keeps it, Esc cancels). Hold Shift while dragging for fine steps. Right-click: back to its default.";
+constexpr const char* kModsHelp = "Other mods and their pages";  // the editing view's title: "MODS" opens the list
 constexpr const char* kRequiresFmt = "This page has no effect while \"%s\" is off.";
 constexpr const char* kYes = "Yes";
 constexpr const char* kNo = "No";
+constexpr const char* kSearchHint = "Type to search";
+constexpr const char* kNoMatches = "No names match.";
+constexpr const char* kStepHelp = "The arrows step to the previous / next name. So do the Left and Right keys, for the list under the pointer (or the last one used), and the D-pad while the menu is open during play.";
 
 // Keys the key-binding buttons won't take (clicking uses them; Esc cancels).
 constexpr int kNotBindable[] = {VK_LBUTTON, VK_RBUTTON, VK_ESCAPE, VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU};
@@ -105,8 +166,12 @@ bool g_picked = false;       // a page has been chosen (until then the right sid
 bool g_inGame = false;       // a save has been loaded since the game started / the player left to the title
 bool g_open = false;
 bool g_playMode = false;     // open during play (no game menu): own pointer; mouse movement and pad kept from the game
-bool g_editView = false;     // the editing view: one page in a low window (kept for the session)
+// The view: the full window, or the editing view (one page) at one of its places. Kept for the session.
+enum class View { Full, Bottom, Top, Left, Right };
+View g_view = View::Full;
 bool g_placeWindow = false;  // put the window at its view's place on the next frame
+bool g_turning = false;      // during play: the right button is held on the game, the mouse turns the camera
+unsigned g_loadings = 0;     // loading screens seen (the zoom lets go of the camera at each)
 bool g_loading = false;      // a loading screen is on (until control is back)
 bool g_loadingEndKnown = true;  // the "control is back" event is watched (else a loading screen never blocks)
 float g_ptrX = 0.0f, g_ptrY = 0.0f;  // the menu's pointer during play (window pixels)
@@ -123,7 +188,8 @@ ULONGLONG g_messageUntil = 0;
 ULONGLONG g_lastWrite = 0;
 int (*g_testKey)(int) = nullptr;
 int (*g_testPage)() = nullptr;  // the stand-in game picks the page to show (pictures of every page)
-int (*g_testView)() = nullptr;  // the stand-in game picks the view (1 = editing view, 2 = full view, 0 = leave it)
+int (*g_testView)() = nullptr;  // the stand-in game picks the view (1 = editing view at the bottom, 2 = full view,
+                                //   3 = top, 4 = left, 5 = right; 0 = leave it)
 unsigned (*g_testPad)() = nullptr;  // the stand-in game's gamepad
 float g_dragK = 1.0f;        // this frame's drag speed (DragSpeed, slower while Shift is held)
 
@@ -138,13 +204,18 @@ struct Typing {
 } g_type;
 
 // Typing during play: if the game gets no Windows messages for typed keys, the menu types them from the keyboard
-// state itself (checked per press: a press with no message after kTypeFallbackFrames is typed by the menu).
+// state itself (checked per press: a press after which no message has come since typing began, kTypeFallbackFrames
+// later, is typed by the menu). The counts are taken when typing begins, not at the press: the game's window thread
+// handles a key's message before the menu's next frame even sees the key down, so a count taken at the press
+// already holds that press's own message (and every character came twice).
 struct RawTyping {
     bool wmChars = false, wmKeys = false;  // typed characters / editing keys did arrive as messages (then never type them)
     bool logged = false;
+    bool typing = false;                   // typing a value in, last frame
+    unsigned charsAtStart = 0, keysAtStart = 0;  // the message counts when typing began
+    int typedByMenu = 0;                   // characters and editing keys the menu typed itself since then (for the log)
     bool was[256] = {};
     unsigned pendingFrame[256] = {};       // frame of a press not yet decided (0 = none)
-    unsigned pendingMsgs[256] = {};        // the message count at that press
     bool injectedDown[256] = {};
     unsigned frame = 0;
 } g_raw;
@@ -156,6 +227,21 @@ std::string g_answer;
 bool g_answerOk = true;
 ULONGLONG g_answerUntil = 0;
 
+// Drop-down lists (Choices): which one the Left/Right keys step, held arrows, and the open list's search box.
+const Item* g_stepTarget = nullptr;     // the last list used (an arrow clicked, opened, picked from, stepped)
+const Item* g_stepHoverNow = nullptr;   // the list whose row is under the pointer, this frame (noted while drawing)
+const Item* g_stepHoverPrev = nullptr;  // ...last frame's: the keys step this one first
+struct StepRepeat {
+    const void* owner = nullptr;  // the list whose arrow is held
+    int dir = 0;                  // -1 previous, +1 next
+    ULONGLONG next = 0;           // the next repeat
+};
+StepRepeat g_stepMouse, g_stepKeys;  // an arrow button held with the mouse; a key or D-pad button held
+char g_search[kChoiceSearchMax + 1] = {};
+std::string g_searchWas;             // last frame's search (a change scrolls the list back to the top)
+
+std::map<std::string, bool> g_unfolded;  // groups the player folded or unfolded (kept for the session; "mod/page/title")
+
 // ModMenu_Refresh: mods whose values are read again on the next frame ("" = all). Any thread may add.
 std::mutex g_refreshLock;
 std::vector<std::string> g_refresh;
@@ -164,6 +250,22 @@ ImVec4 Col(unsigned rgb, float a = 1.0f) {
     return ImVec4(((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, a);
 }
 ImU32 U32(unsigned rgb, float a = 1.0f) { return ImGui::ColorConvertFloat4ToU32(Col(rgb, a)); }
+
+const char* ViewName(View v) {
+    switch (v) {
+        case View::Bottom: return "editing view (bottom)";
+        case View::Top: return "editing view (top)";
+        case View::Left: return "editing view (left)";
+        case View::Right: return "editing view (right)";
+        default: return "full view";
+    }
+}
+
+void SetView(View v) {
+    g_view = v;
+    g_placeWindow = true;
+    LOG("menu: %s", ViewName(v));
+}
 
 bool Down(int vk, bool focused) {
     if (g_testKey) return g_testKey(vk) != 0;
@@ -208,6 +310,8 @@ void FlushAll() {
 void Load() {
     g_type.owner = nullptr;  // the old items are gone
     g_confirm = g_answerFor = nullptr;
+    g_stepTarget = g_stepHoverNow = g_stepHoverPrev = nullptr;
+    g_stepMouse = g_stepKeys = StepRepeat{};
     g_mods = menufile::LoadAll(g_menuFolder, g_pluginsDir);
     for (const menufile::Mod& m : g_mods) {
         size_t n = 0;
@@ -227,9 +331,25 @@ void ApplyInput(const OwnConfig& cfg) {
     const bool play = g_open && g_playMode;
     overlay::SetMenuInput(g_open, cfg.drawCursor || play);
     input::SetCapture(g_open, play);
+    if (!play && g_turning) g_turning = false, input::SetMovementPass(false);
     padblock::SetBlocked(play);
     overlay::SetPointer(play, g_ptrX, g_ptrY);
 }
+
+// What the open menu shows, for ModMenu_ShownPage (read by other plugins' threads; written each frame here).
+struct Shown {
+    int state = 0;  // ShownPage's answer
+    std::string mod, page;
+};
+std::mutex g_shownLock;
+Shown g_shown;
+void Publish(int state, const std::string& mod, const std::string& page) {
+    std::lock_guard<std::mutex> lock(g_shownLock);
+    if (g_shown.state == state && g_shown.mod == mod && g_shown.page == page) return;
+    g_shown = {state, mod, page};
+    LOG("menu: shows %s", state ? (mod + " > " + page + (state == 2 ? " (during play)" : " (over a game menu)")).c_str() : "no page");
+}
+void PublishNothing() { Publish(0, std::string(), std::string()); }
 
 void SetOpen(bool open, const OwnConfig& cfg, bool play = false) {
     if (open == g_open) return;
@@ -243,6 +363,7 @@ void SetOpen(bool open, const OwnConfig& cfg, bool play = false) {
         g_type.owner = nullptr;
         g_confirm = nullptr;
         FlushAll();
+        PublishNothing();
         long dx, dy;
         const bool moved = input::TakeMovement(dx, dy);
         if (g_playMode) LOG("menu: mouse movement %s while open in play", moved ? "was kept from the game" : "never arrived through raw input");
@@ -252,11 +373,12 @@ void SetOpen(bool open, const OwnConfig& cfg, bool play = false) {
 }
 
 // A help box under the pointer; long texts wrap (else they run off the screen).
-void Tip(const char* text, const char* more = nullptr) {
+void Tip(const char* text, const char* more = nullptr, const char* last = nullptr) {
     if (!ImGui::BeginTooltip()) return;
     ImGui::PushTextWrapPos(ImGui::GetFontSize() * kTooltipWidthEm);
     if (text && *text) ImGui::TextUnformatted(text);
     if (more && *more) ImGui::TextUnformatted(more);
+    if (last && *last) ImGui::TextUnformatted(last);
     ImGui::PopTextWrapPos();
     ImGui::EndTooltip();
 }
@@ -378,31 +500,350 @@ bool TextBox(Item& s) {
     return false;
 }
 
-// A whole-number setting with Choices: a drop-down list of names (the first name is the value Min, or 0).
-void ChoiceControl(Item& s) {
+// "barn" in "Barnabas": case is ignored (A-Z). `lowerQuery` is already lower-case.
+bool Contains(const std::string& text, const std::string& lowerQuery) {
+    if (lowerQuery.empty()) return true;
+    std::string t = text;
+    for (char& c : t) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    return t.find(lowerQuery) != std::string::npos;
+}
+
+// A held arrow (button, key or D-pad), asked once per frame: true on the press, then after kStepRepeatDelaySec once
+// every kStepRepeatEverySec. dir 0 = not held (forgets the hold if it was this list's).
+bool RepeatStep(StepRepeat& r, const void* owner, int dir) {
+    const ULONGLONG now = GetTickCount64();
+    if (dir == 0) {
+        if (r.owner == owner) r = StepRepeat{};
+        return false;
+    }
+    if (r.owner != owner || r.dir != dir) {
+        r = StepRepeat{owner, dir, now + static_cast<ULONGLONG>(kStepRepeatDelaySec * 1000)};
+        return true;
+    }
+    if (kStepRepeatEverySec <= 0.0f || now < r.next) return false;
+    r.next = now + static_cast<ULONGLONG>(kStepRepeatEverySec * 1000);
+    return true;
+}
+
+// The name one step (dir -1 or +1) from name `at` in a list of n names; -1 = none (an end, and kStepWraps is off).
+// A value with no name steps onto the list.
+long long StepFrom(long long at, long long n, int dir) {
+    if (n <= 0) return -1;
+    if (at < 0 || at >= n) {
+        if ((at < 0) == (dir > 0)) return dir > 0 ? 0 : n - 1;  // toward the list
+        return kStepWraps ? (dir > 0 ? 0 : n - 1) : -1;
+    }
+    long long to = at + dir;
+    if (to < 0 || to >= n) to = kStepWraps ? (to < 0 ? n - 1 : 0) : -1;
+    return to == at ? -1 : to;
+}
+
+bool ItemsDisabled() { return (ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0; }
+
+// The pointer is over the row of a drop-down list (its name or its control): the keys step that list next frame.
+void NoteStepHover(const Item& it) {
+    if (it.type == Type::Whole && !it.choices.empty() && !ItemsDisabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
+        g_stepHoverNow = &it;
+}
+
+// The colour of a list's name (menufile::kNoColor = it has none).
+int ChoiceColorOf(const Item& s, long long i) {
+    return i >= 0 && i < static_cast<long long>(s.choiceColors.size()) ? s.choiceColors[static_cast<size_t>(i)] : menufile::kNoColor;
+}
+
+void DrawSquare(ImDrawList* dl, ImVec2 at, float side, unsigned rgb) {
+    dl->AddRectFilled(at, ImVec2(at.x + side, at.y + side), U32(rgb));
+    dl->AddRect(at, ImVec2(at.x + side, at.y + side), U32(kSquareEdgeColor));
+}
+
+// Spaces that leave room for a square of `side` before a text.
+std::string RoomForSquare(float side) {
+    const float space = std::max(1.0f, ImGui::CalcTextSize(" ").x);
+    return std::string(static_cast<size_t>(std::ceil((side + ImGui::GetFontSize() * kStepGapEm) / space)), ' ');
+}
+
+float TextRowHeight() { return ImGui::GetFontSize() * (kSquareEm + kSquareGapEm); }
+
+// A palette's rows: each heading with the coloured names under it (the names from `from` up to `to`).
+struct PaletteRow {
+    std::string title;
+    size_t from = 0, to = 0;
+};
+std::vector<PaletteRow> PaletteRows(const Item& s, size_t count) {
+    std::vector<PaletteRow> rows;
+    std::string title;
+    for (size_t i = 0, h = 0; i < count; ++i) {
+        bool fresh = rows.empty();
+        for (; h < s.choiceHeadings.size() && s.choiceHeadings[h].before <= i; ++h) title = s.choiceHeadings[h].text, fresh = true;
+        if (ChoiceColorOf(s, static_cast<long long>(i)) == menufile::kNoColor) {
+            title.clear();
+            continue;
+        }
+        if (fresh || rows.back().to != i || static_cast<int>(i - rows.back().from) >= kPaletteRowSquares) rows.push_back({fresh ? title : std::string(), i, i});
+        rows.back().to = i + 1;
+    }
+    return rows;
+}
+bool ShowsPalette(const Item& s) { return s.palette && !s.choiceColors.empty(); }
+
+// The sizes of an open palette: the names without a colour on the left, the squares on the right.
+struct PaletteSize {
+    float names = 0, title = 0, column = 0, height = 0;
+};
+PaletteSize SizeOfPalette(const Item& s, size_t count) {
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float em = ImGui::GetFontSize();
+    PaletteSize z;
+    int names = 0;
+    for (size_t i = 0; i < count; ++i)
+        if (ChoiceColorOf(s, static_cast<long long>(i)) == menufile::kNoColor) z.names = std::max(z.names, ImGui::CalcTextSize(s.choices[i].c_str()).x), ++names;
+    for (const menufile::ChoiceHeading& h : s.choiceHeadings)  // a heading over plain names takes a line there
+        if (h.before < count && ChoiceColorOf(s, static_cast<long long>(h.before)) == menufile::kNoColor)
+            z.names = std::max(z.names, ImGui::CalcTextSize(h.text.c_str()).x + st.SeparatorTextPadding.x * 2.0f), ++names;
+    if (names) z.names += st.ScrollbarSize + st.ItemSpacing.x;
+    const std::vector<PaletteRow> rows = PaletteRows(s, count);
+    for (const PaletteRow& r : rows) z.title = std::max(z.title, ImGui::CalcTextSize(r.title.c_str()).x);
+    z.title += st.ItemSpacing.x;
+    z.column = z.title + kPaletteRowSquares * em * (kSquareEm + kSquareGapEm);
+    const size_t perColumn = (rows.size() + kPaletteColumns - 1) / kPaletteColumns;
+    z.height = std::max(perColumn * TextRowHeight(), std::min(names, kChoiceListRows) * ImGui::GetTextLineHeightWithSpacing());
+    return z;
+}
+
+template <class Pick>
+void PaletteList(Item& s, size_t count, long long at, Pick pick, bool appearing) {
+    const float em = ImGui::GetFontSize(), side = em * kSquareEm, step = em * (kSquareEm + kSquareGapEm);
+    const PaletteSize z = SizeOfPalette(s, count);
+    if (z.names > 0) {
+        ImGui::BeginChild("##names", ImVec2(z.names, 0));
+        for (size_t i = 0, h = 0; i < count; ++i) {
+            const bool plain = ChoiceColorOf(s, static_cast<long long>(i)) == menufile::kNoColor;
+            for (; h < s.choiceHeadings.size() && s.choiceHeadings[h].before <= i; ++h) {
+                if (!plain) continue;
+                ImGui::PushStyleColor(ImGuiCol_Text, Col(kChoiceHeadingColor));
+                if (s.choiceHeadings[h].text.empty()) ImGui::Separator();
+                else ImGui::SeparatorText(s.choiceHeadings[h].text.c_str());
+                ImGui::PopStyleColor();
+            }
+            if (!plain) continue;
+            const bool sel = static_cast<long long>(i) == at;
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::Selectable(s.choices[i].c_str(), sel, kPaletteStaysOpen ? ImGuiSelectableFlags_NoAutoClosePopups : ImGuiSelectableFlags_None))
+                pick(static_cast<long long>(i));
+            if (sel && appearing) ImGui::SetScrollHereY(0.5f);
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        ImGui::SameLine(0, em * kPaletteColumnGapEm);
+    }
+    ImGui::BeginChild("##squares", ImVec2(0, 0));
+    const std::vector<PaletteRow> rows = PaletteRows(s, count);
+    const size_t perColumn = std::max<size_t>(1, (rows.size() + kPaletteColumns - 1) / kPaletteColumns);
+    const ImVec2 origin = ImGui::GetCursorPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (size_t r = 0; r < rows.size(); ++r) {
+        const float x = origin.x + static_cast<float>(r / perColumn) * (z.column + em * kPaletteColumnGapEm);
+        const float y = origin.y + static_cast<float>(r % perColumn) * TextRowHeight();
+        ImGui::SetCursorPos(ImVec2(x, y + (side - em) * 0.5f));
+        ImGui::TextUnformatted(rows[r].title.c_str());
+        for (size_t i = rows[r].from; i < rows[r].to; ++i) {
+            ImGui::SetCursorPos(ImVec2(x + z.title + static_cast<float>(i - rows[r].from) * step, y));
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::InvisibleButton("##square", ImVec2(side, side))) {
+                pick(static_cast<long long>(i));
+                if (!kPaletteStaysOpen) ImGui::CloseCurrentPopup();
+            }
+            const bool over = ImGui::IsItemHovered(), sel = static_cast<long long>(i) == at;
+            const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+            DrawSquare(dl, a, side, static_cast<unsigned>(s.choiceColors[i]));
+            if (sel || over) dl->AddRect(a, b, U32(sel ? kGoldColor : kTextColor), 0.0f, 0, em * kSquareLineEm);
+            if (over) Tip(s.choices[i].c_str());
+            ImGui::PopID();
+        }
+    }
+    ImGui::EndChild();
+}
+
+// The open list of a drop-down: a search box first when it is long (more than kChoiceSearchFrom names), then the
+// names that match it, under their "#" headings. `pick` takes a name's place in the list.
+template <class Pick>
+void ChoiceList(Item& s, size_t count, long long at, Pick pick) {
+    const bool appearing = ImGui::IsWindowAppearing();
+    if (appearing) {
+        g_search[0] = '\0';
+        g_searchWas.clear();
+        g_stepTarget = &s;
+    }
+    const bool searchable = count > static_cast<size_t>(kChoiceSearchFrom);
+    bool enter = false;
+    if (searchable) {
+        if (appearing) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        const bool wasTyping = ImGui::GetActiveID() == ImGui::GetID("##search");
+        enter = ImGui::InputTextWithHint("##search", kSearchHint, g_search, sizeof g_search, ImGuiInputTextFlags_EnterReturnsTrue);
+        if (wasTyping && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();  // Esc closes the list (not the menu)
+        ImGui::BeginChild("##list", ImVec2(0, 0));  // the rest of the list's box (sized by ChoiceControl); it scrolls, the search box stays
+    }
+    std::string query;
+    for (const char* p = g_search; searchable && *p; ++p) query += static_cast<char>(tolower(static_cast<unsigned char>(*p)));
+    while (!query.empty() && query.back() == ' ') query.pop_back();
+    while (!query.empty() && query.front() == ' ') query.erase(0, 1);
+    if (searchable && query != g_searchWas) {
+        ImGui::SetScrollY(0.0f);
+        g_searchWas = query;
+    }
+    if (ShowsPalette(s) && query.empty()) {  // (while searching: the names that match, in a plain list)
+        PaletteList(s, count, at, pick, appearing);
+        if (searchable) ImGui::EndChild();
+        if (enter) ImGui::CloseCurrentPopup();
+        return;
+    }
+    // Which names show: those that match the search, and all the names under a heading that matches.
+    const std::vector<menufile::ChoiceHeading>& heads = s.choiceHeadings;
+    std::vector<char> show(count, 1);
+    if (!query.empty()) {
+        const menufile::ChoiceHeading* under = nullptr;
+        for (size_t i = 0, h = 0; i < count; ++i) {
+            while (h < heads.size() && heads[h].before <= i) under = &heads[h++];
+            show[i] = Contains(s.choices[i], query) || (under && Contains(under->text, query));
+        }
+    }
+    long long firstShown = -1;
+    for (size_t i = 0, h = 0; i < count; ++i) {
+        for (; h < heads.size() && heads[h].before <= i; ++h) {  // the headings before this name
+            const size_t end = h + 1 < heads.size() ? std::min(heads[h + 1].before, count) : count;
+            bool any = query.empty();  // while searching, only headings with names shown under them
+            for (size_t j = heads[h].before; !any && j < end; ++j) any = show[j] != 0;
+            if (!any) continue;
+            ImGui::PushStyleColor(ImGuiCol_Text, Col(kChoiceHeadingColor));
+            if (heads[h].text.empty()) ImGui::Separator();
+            else ImGui::SeparatorText(heads[h].text.c_str());
+            ImGui::PopStyleColor();
+        }
+        if (!show[i]) continue;
+        if (firstShown < 0) firstShown = static_cast<long long>(i);
+        const bool sel = static_cast<long long>(i) == at;
+        ImGui::PushID(static_cast<int>(i));
+        const int color = ChoiceColorOf(s, static_cast<long long>(i));
+        const float square = ImGui::GetTextLineHeight();
+        const ImVec2 rowAt = ImGui::GetCursorScreenPos();
+        if (ImGui::Selectable((s.choiceColors.empty() ? s.choices[i] : RoomForSquare(square) + s.choices[i]).c_str(), sel)) pick(static_cast<long long>(i));
+        if (color != menufile::kNoColor) DrawSquare(ImGui::GetWindowDrawList(), rowAt, square, static_cast<unsigned>(color));
+        if (sel && appearing) ImGui::SetScrollHereY(0.5f);
+        ImGui::PopID();
+    }
+    if (firstShown < 0 && !query.empty()) ImGui::TextDisabled("%s", kNoMatches);
+    if (searchable) ImGui::EndChild();
+    if (enter) {  // Enter: the first name shown (with nothing typed: just close)
+        if (!query.empty() && firstShown >= 0) pick(firstShown);
+        ImGui::CloseCurrentPopup();
+    }
+}
+
+// A whole-number setting with Choices: a drop-down list of names (the first name is the value Min, or 0) between a
+// "previous" and a "next" arrow. The Left/Right keys (and the D-pad during play) step the list under the pointer, or
+// else the last one used, which has a gold frame. Every step is a change, as if picked from the list.
+void ChoiceControl(Item& s, bool focused) {
     const double first = s.hasRange ? s.min : 0.0;
     size_t count = s.choices.size();
     if (s.hasRange && s.max >= s.min) count = std::min(count, static_cast<size_t>(s.max - s.min) + 1);
+    const long long n = static_cast<long long>(count);
     const long long at = std::llround(s.value - first);
+    const bool disabled = ItemsDisabled();
+    const bool keyTarget = !disabled && (g_stepHoverPrev ? g_stepHoverPrev : g_stepTarget) == &s;
+    auto pick = [&](long long i) {
+        if (i < 0 || i >= n) return;
+        g_stepTarget = &s;
+        if (first + static_cast<double>(i) == s.value) return;
+        s.value = first + static_cast<double>(i);
+        s.dirty = true;
+    };
+    const long long prevAt = StepFrom(at, n, -1), nextAt = StepFrom(at, n, 1);
     char number[32];
     std::snprintf(number, sizeof number, "%lld", std::llround(s.value));
-    const char* preview = at >= 0 && static_cast<size_t>(at) < count ? s.choices[static_cast<size_t>(at)].c_str() : number;
-    if (ImGui::BeginCombo("##v", preview, ImGuiComboFlags_HeightLarge)) {
-        for (size_t i = 0; i < count; ++i) {
-            const bool sel = static_cast<long long>(i) == at;
-            ImGui::PushID(static_cast<int>(i));
-            if (ImGui::Selectable(s.choices[i].c_str(), sel)) s.value = first + static_cast<double>(i), s.dirty = true;
-            if (sel) ImGui::SetItemDefaultFocus();
-            ImGui::PopID();
-        }
-        ImGui::EndCombo();
+    const char* preview = at >= 0 && at < n ? s.choices[static_cast<size_t>(at)].c_str() : number;
+
+    const float side = ImGui::GetFrameHeight(), gap = ImGui::GetFontSize() * kStepGapEm;
+    int mouseDir = 0;
+    ImGui::BeginGroup();
+    ImGui::BeginDisabled(prevAt < 0);
+    ImGui::ArrowButton("##prev", ImGuiDir_Left);
+    if (prevAt >= 0 && ImGui::IsItemActive()) mouseDir = -1;
+    ImGui::EndDisabled();
+    ImGui::SameLine(0, gap);
+    const float boxW = std::max(side, ImGui::GetContentRegionAvail().x - side - gap);
+    ImGui::SetNextItemWidth(boxW);
+    const bool searchable = count > static_cast<size_t>(kChoiceSearchFrom);
+    if (ShowsPalette(s)) {
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const PaletteSize z = SizeOfPalette(s, count);
+        const float gaps = ImGui::GetFontSize() * kPaletteColumnGapEm * static_cast<float>(kPaletteColumns - 1 + (z.names > 0 ? 1 : 0));
+        ImGui::SetNextWindowSize(ImVec2(z.names + z.column * kPaletteColumns + gaps + st.WindowPadding.x * 2.0f + st.ScrollbarSize,
+                                        z.height + (searchable ? ImGui::GetFrameHeightWithSpacing() : 0.0f) + st.WindowPadding.y * 2.0f + st.ItemSpacing.y));
+    } else if (searchable) {
+        // A long list's box when open: as wide as its widest name (or heading), kChoiceListRows rows under the search box.
+        const ImGuiStyle& st = ImGui::GetStyle();
+        float widest = ImGui::CalcTextSize(kSearchHint).x;
+        for (size_t i = 0; i < count; ++i) widest = std::max(widest, ImGui::CalcTextSize(s.choices[i].c_str()).x);
+        for (const menufile::ChoiceHeading& hd : s.choiceHeadings)
+            widest = std::max(widest, ImGui::CalcTextSize(hd.text.c_str()).x + st.SeparatorTextPadding.x * 2.0f);
+        const float w = std::max(boxW, widest + st.ScrollbarSize + st.ItemSpacing.x + st.WindowPadding.x * 2.0f);
+        const float h = ImGui::GetFrameHeightWithSpacing() + kChoiceListRows * ImGui::GetTextLineHeightWithSpacing() + st.WindowPadding.y * 2.0f;
+        ImGui::SetNextWindowSize(ImVec2(w, h));  // (used only if the list opens)
     }
+    // The box of a list with colours: the colour in use as a square before its name.
+    const int inUse = ChoiceColorOf(s, at);
+    const float square = side * kPreviewSquareShare;
+    const std::string withSquare = inUse == menufile::kNoColor ? std::string() : RoomForSquare(square) + preview;
+    const ImVec2 boxAt = ImGui::GetCursorScreenPos();
+    ImDrawList* boxList = ImGui::GetWindowDrawList();
+    const bool open = ImGui::BeginCombo("##v", withSquare.empty() ? preview : withSquare.c_str(), ImGuiComboFlags_HeightLarge);
+    if (inUse != menufile::kNoColor)
+        DrawSquare(boxList, ImVec2(boxAt.x + ImGui::GetFontSize() * kFramePadXEm, boxAt.y + (side - square) * 0.5f), square, static_cast<unsigned>(inUse));
+    if (open) {
+        ChoiceList(s, count, at, pick);
+        ImGui::EndCombo();
+    } else {
+        if (keyTarget) ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), U32(kGoldColor));
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled))
+            Tip(s.help.c_str(), s.restart ? kRestartHelp : nullptr, kStepHelp);
+    }
+    ImGui::SameLine(0, gap);
+    ImGui::BeginDisabled(nextAt < 0);
+    ImGui::ArrowButton("##next", ImGuiDir_Right);
+    if (nextAt >= 0 && ImGui::IsItemActive()) mouseDir = 1;
+    ImGui::EndDisabled();
+    ImGui::EndGroup();
+    NoteStepHover(s);
+
+    // The arrows: a step on the press, then more while held.
+    if (RepeatStep(g_stepMouse, &s, mouseDir)) pick(mouseDir < 0 ? prevAt : nextAt);
+    // The keys and the D-pad (the game doesn't see the pad during play): for the list under the pointer, or the last one
+    // used; not while something is typed, a key is being set, a list is open or something is held.
+    int keyDir = 0;
+    if (keyTarget && !open && !ImGui::GetIO().WantTextInput && !g_binding && !ImGui::IsAnyItemActive()) {
+        const unsigned pad = g_open && g_playMode ? PadNow() : 0;
+        if (Down(kStepKeyPrev, focused) || (pad & kStepPadPrev)) keyDir = -1;
+        else if (Down(kStepKeyNext, focused) || (pad & kStepPadNext)) keyDir = 1;
+    }
+    if (RepeatStep(g_stepKeys, &s, keyDir)) pick(keyDir < 0 ? prevAt : nextAt);
 }
 
 const char* Fmt(const std::string& f, const char* fallback) { return f.empty() ? fallback : f.c_str(); }
 
-// The control for one setting, filling its cell.
+void ControlInside(Item& s, bool focused);
+
+// The control for one setting, filling its cell. A right-click on it sets that one setting back to its default.
 void Control(Item& s, bool focused) {
+    ImGui::BeginGroup();
+    ControlInside(s, focused);
+    ImGui::EndGroup();
+    if (s.hasDefault && g_binding != &s && !ImGui::GetIO().WantTextInput && ImGui::IsItemHovered() &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Right) && menufile::SetDefault(s) > 0)
+        LOG("menu: [%s] %s set back to its default (right-click)", s.section.c_str(), s.key.c_str());
+}
+
+void ControlInside(Item& s, bool focused) {
     ImGui::PushID(&s);
     ImGui::SetNextItemWidth(-FLT_MIN);
     const float lo = static_cast<float>(s.min), hi = static_cast<float>(s.max);
@@ -420,8 +861,9 @@ void Control(Item& s, bool focused) {
         }
         case Type::Whole: {
             if (!s.choices.empty()) {
-                ChoiceControl(s);
-                break;
+                ChoiceControl(s, focused);  // (shows its own help, over the list only: not over the arrows)
+                ImGui::PopID();
+                return;
             }
             const float speed = (s.step > 0 ? s.step : s.hasRange ? std::max(0.1f, (hi - lo) / 2000.0f) : 0.2f) * g_dragK;
             if (NumberBox("##v", s.value, true, speed, s.hasRange, s.min, s.max, Fmt(s.format, "%d"))) s.dirty = true;
@@ -435,7 +877,7 @@ void Control(Item& s, bool focused) {
         case Type::Color: {
             const unsigned v = static_cast<unsigned>(s.value);
             float c[3] = {((v >> 16) & 0xFF) / 255.0f, ((v >> 8) & 0xFF) / 255.0f, (v & 0xFF) / 255.0f};
-            if (ImGui::ColorEdit3("##v", c, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel)) {
+            if (ImGui::ColorEdit3("##v", c, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoOptions)) {
                 auto b = [](float f) { return static_cast<unsigned>(std::clamp(f, 0.0f, 1.0f) * 255.0f + 0.5f); };
                 s.value = static_cast<double>(b(c[0]) << 16 | b(c[1]) << 8 | b(c[2]));
                 s.dirty = true;
@@ -572,8 +1014,51 @@ void DrawTable(Item& t) {
     ImGui::PopID();
 }
 
-// A [Button]: runs the mod's ModMenu_ButtonPressed (after "Yes" if it has Confirm=), then shows its answer beside it.
-void DrawButtonItem(menufile::Mod& mod, Item& it, float px) {
+// A [Button]'s width as drawn.
+float ButtonWidth(const Item& it) {
+    return ImGui::CalcTextSize(it.label.c_str(), nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+}
+
+// The button's answer is still shown (for kButtonMessageSec after it was pressed).
+bool AnswerShown(const Item& it) { return g_answerFor == &it && GetTickCount64() < g_answerUntil && !g_answer.empty(); }
+
+// The last answer, where the cursor is (wrapping at the window's edge).
+void DrawAnswer() {
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, Col(g_answerOk ? kGoldColor : kProblemColor));
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted(g_answer.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
+}
+
+// The answer of whichever of `count` buttons from `first` was pressed last, on a line of its own; `x` = where it
+// starts (window coordinates, -1 = the line's start).
+void DrawAnswerOf(const menufile::Page& page, size_t first, size_t count, float x) {
+    for (size_t k = first; k < first + count && k < page.items.size(); ++k) {
+        if (!AnswerShown(page.items[k])) continue;
+        if (x >= 0.0f) ImGui::SetCursorPosX(x);
+        DrawAnswer();
+        return;
+    }
+}
+
+// How many Beside=1 [Button]s follow the item at `index` (they stand on its line).
+size_t BesideButtons(const menufile::Page& page, size_t index) {
+    size_t n = 0;
+    while (index + 1 + n < page.items.size() && page.items[index + 1 + n].kind == Item::Button && page.items[index + 1 + n].beside) ++n;
+    return n;
+}
+
+// The width of `count` buttons from `first` on one line.
+float ButtonsWidth(const menufile::Page& page, size_t first, size_t count) {
+    float w = 0.0f;
+    for (size_t k = first; k < first + count; ++k) w += ButtonWidth(page.items[k]) + (k > first ? ImGui::GetStyle().ItemSpacing.x : 0.0f);
+    return w;
+}
+
+// A [Button]: runs the mod's ModMenu_ButtonPressed (after "Yes" if it has Confirm=). Its answer is drawn apart.
+void ButtonControl(menufile::Mod& mod, Item& it, float px) {
     ImGui::PushID(&it);
     bool run = false;
     if (ImGui::Button(it.label.c_str())) {
@@ -585,15 +1070,6 @@ void DrawButtonItem(menufile::Mod& mod, Item& it, float px) {
         }
     }
     Help(it.help.c_str(), false);
-    if (g_answerFor == &it && GetTickCount64() < g_answerUntil && !g_answer.empty()) {
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::PushStyleColor(ImGuiCol_Text, Col(g_answerOk ? kGoldColor : kProblemColor));
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextUnformatted(g_answer.c_str());
-        ImGui::PopTextWrapPos();
-        ImGui::PopStyleColor();
-    }
     if (g_confirm == &it && ImGui::BeginPopupModal("##confirm", nullptr,
                                                    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::PushTextWrapPos(px * kTooltipWidthEm);
@@ -615,6 +1091,26 @@ void DrawButtonItem(menufile::Mod& mod, Item& it, float px) {
         g_answerUntil = GetTickCount64() + static_cast<ULONGLONG>(kButtonMessageSec * 1000);
     }
     ImGui::PopID();
+}
+
+// A [Button] on its own line: its answer beside it.
+void DrawButtonItem(menufile::Mod& mod, Item& it, float px) {
+    ButtonControl(mod, it, px);
+    if (!AnswerShown(it)) return;
+    ImGui::SameLine();
+    DrawAnswer();
+}
+
+// A [Button] and the Beside=1 buttons after it: one line (onto more lines if they don't fit), the answer under it.
+void DrawButtonLine(menufile::Mod& mod, menufile::Page& page, size_t first, size_t count, float px) {
+    for (size_t k = first; k < first + count; ++k) {
+        if (k > first) {
+            ImGui::SameLine();
+            if (ImGui::GetContentRegionAvail().x < ButtonWidth(page.items[k])) ImGui::NewLine();
+        }
+        ButtonControl(mod, page.items[k], px);
+    }
+    DrawAnswerOf(page, first, count, -1.0f);
 }
 
 // ---- Page switches (Switch= / Requires= in the menu file) ----
@@ -710,18 +1206,172 @@ std::string Upper(const std::string& s) {
     return u;
 }
 
+// What a folded group's title says of the settings in it that aren't at their defaults: the names chosen, or the labels.
+std::string ChangedIn(const menufile::Page& page, size_t group) {
+    std::string out;
+    for (size_t i = group + 1; i < page.items.size() && page.items[i].kind != Item::Group && page.items[i].kind != Item::Heading; ++i) {
+        const Item& it = page.items[i];
+        if (it.kind != Item::Setting || !it.hasDefault || it.type == Type::Text || it.type == Type::Unknown) continue;
+        Item def = it;
+        menufile::SetDefault(def);
+        if (def.value == it.value) continue;
+        const long long at = std::llround(it.value - (it.hasRange ? it.min : 0.0));
+        const bool named = it.type == Type::Whole && at >= 0 && at < static_cast<long long>(it.choices.size());
+        out += (out.empty() ? "" : "  \xC2\xB7  ") + (named ? it.choices[static_cast<size_t>(at)] : it.label);
+    }
+    return out;
+}
+
+// A group's title: click it to fold or unfold. Returns whether it is unfolded.
+bool GroupTitle(const std::string& key, const menufile::Page& page, size_t index, float px) {
+    const Item& it = page.items[index];
+    const auto kept = g_unfolded.find(key);
+    bool open = kept != g_unfolded.end() ? kept->second : it.open;
+    ImGui::Dummy(ImVec2(0, px * kGroupGapEm));
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x, height = ImGui::GetTextLineHeight();
+    ImGui::PushID(&it);
+    if (ImGui::Selectable("##group", false, ImGuiSelectableFlags_None, ImVec2(0, height))) g_unfolded[key] = open = !open;
+    Help(it.help.c_str(), false);
+    ImGui::PopID();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float a = px * kArrowEm, cx = at.x + px * 0.45f, cy = at.y + height * 0.5f;
+    if (open) dl->AddTriangleFilled(ImVec2(cx - a, cy - a * 0.5f), ImVec2(cx + a, cy - a * 0.5f), ImVec2(cx, cy + a * 0.6f), U32(kGoldColor));
+    else dl->AddTriangleFilled(ImVec2(cx - a * 0.5f, cy - a), ImVec2(cx + a * 0.6f, cy), ImVec2(cx - a * 0.5f, cy + a), U32(kGoldColor));
+    const float titleX = at.x + px * kGroupIndentEm + px * 0.2f;
+    dl->AddText(ImVec2(titleX, at.y), U32(kGoldColor), it.label.c_str());
+    if (!open) {
+        const std::string changed = ChangedIn(page, index);
+        const float from = titleX + ImGui::CalcTextSize(it.label.c_str()).x + px;
+        const float x = std::max(from, at.x + width - ImGui::CalcTextSize(changed.c_str()).x);
+        dl->PushClipRect(ImVec2(from, at.y), ImVec2(at.x + width, at.y + height * 1.3f), true);
+        dl->AddText(ImVec2(x, at.y), U32(kDimColor), changed.c_str());
+        dl->PopClipRect();
+    }
+    return open;
+}
+
+// The run of settings from `index` on holds one that stands beside another (Beside=1): its title ("" = none).
+const Item* BesideInRun(const menufile::Page& page, size_t index) {
+    for (size_t i = index; i < page.items.size() && page.items[i].kind == Item::Setting; ++i)
+        if (page.items[i].beside && i > index) return &page.items[i];
+    return nullptr;
+}
+
+// A setting and the `count` Beside=1 buttons after it: name, box, then the buttons at the line's right end (the
+// answer under the box). If the box would get less than kButtonRowMinControlEm, the setting gets an ordinary line
+// (names `labelShare` of it) and the buttons the line under it. `switchedOff` = the page's switch is off.
+void DrawButtonRow(menufile::Mod& mod, menufile::Page& page, size_t index, size_t count, float labelShare, bool switchedOff,
+                   bool focused, float px) {
+    Item& s = page.items[index];
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float buttonsW = ButtonsWidth(page, index + 1, count);
+    const float room = ImGui::GetContentRegionAvail().x - buttonsW - st.CellPadding.x * 6.0f;  // for the name and the box
+    const bool fits = room * (1.0f - kButtonRowLabelShare) >= kButtonRowMinControlEm * px;
+    const float share = fits ? kButtonRowLabelShare : labelShare;
+    float answerX = -1.0f;
+    ImGui::PushID(&s);
+    if (ImGui::BeginTable("buttonrow", fits ? 3 : 2, ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, share);
+        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 1.0f - share);
+        if (fits) ImGui::TableSetupColumn("buttons", ImGuiTableColumnFlags_WidthFixed, buttonsW);
+        ImGui::TableNextRow();
+        const bool grey = switchedOff && !s.independent;
+        if (grey) ImGui::BeginDisabled();
+        ImGui::TableSetColumnIndex(0);
+        Name(s.label.c_str(), s.restart ? kRestartMark : "");
+        NoteStepHover(s);
+        Help(s.help.c_str(), s.restart);
+        ImGui::TableSetColumnIndex(1);
+        if (fits) answerX = ImGui::GetCursorPosX();
+        Control(s, focused);
+        if (grey) ImGui::EndDisabled();
+        if (fits) {
+            ImGui::TableSetColumnIndex(2);
+            if (switchedOff) ImGui::BeginDisabled();
+            for (size_t k = index + 1; k <= index + count; ++k) {
+                if (k > index + 1) ImGui::SameLine();
+                ButtonControl(mod, page.items[k], px);
+            }
+            if (switchedOff) ImGui::EndDisabled();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::PopID();
+    if (fits) {
+        DrawAnswerOf(page, index + 1, count, answerX);
+        return;
+    }
+    if (switchedOff) ImGui::BeginDisabled();
+    DrawButtonLine(mod, page, index + 1, count, px);
+    if (switchedOff) ImGui::EndDisabled();
+}
+
+// The mods and their pages: one mod's pages shown at a time (click a mod's name). True = a page was clicked.
+bool DrawModList(float px) {
+    bool picked = false;
+    for (size_t mi = 0; mi < g_mods.size(); ++mi) {
+        ImGui::PushID(static_cast<int>(mi));
+        if (mi > 0) ImGui::Spacing();
+        // The mod's name: click to show its pages (and hide the others'), click again to hide them.
+        const bool expanded = g_expanded == mi;
+        if (ListEntry(Upper(g_mods[mi].name).c_str(), false, ImGui::CalcTextSize("    ").x, kModNameColor)) {
+            if (expanded) {
+                g_expanded = kNone;
+            } else {
+                g_expanded = mi;
+                if (!(g_picked && g_mod == mi)) g_mod = mi, g_page = 0, g_picked = !g_mods[mi].pages.empty();
+                g_binding = nullptr;
+            }
+        }
+        {
+            const ImVec2 r0 = ImGui::GetItemRectMin();
+            const float a = px * kArrowEm, cx = r0.x + px * 0.45f, cy = r0.y + ImGui::GetTextLineHeight() * 0.5f;  // by the first line
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            if (expanded) dl->AddTriangleFilled(ImVec2(cx - a, cy - a * 0.5f), ImVec2(cx + a, cy - a * 0.5f), ImVec2(cx, cy + a * 0.6f), U32(kGoldColor));
+            else dl->AddTriangleFilled(ImVec2(cx - a * 0.5f, cy - a), ImVec2(cx + a * 0.6f, cy), ImVec2(cx - a * 0.5f, cy + a), U32(kModNameColor));
+        }
+        if (!expanded) {
+            ImGui::PopID();
+            continue;
+        }
+        ImGui::Indent(px * kPageIndentEm);
+        for (size_t pi = 0; pi < g_mods[mi].pages.size(); ++pi) {
+            ImGui::PushID(static_cast<int>(pi));
+            const bool sel = g_picked && mi == g_mod && pi == g_page;
+            const unsigned color = sel ? kGoldColor : PageOn(g_mods[mi], g_mods[mi].pages[pi]) ? kTextColor : kOffPageColor;
+            if (ListEntry(g_mods[mi].pages[pi].name.c_str(), sel, 0.0f, color))
+                g_mod = mi, g_page = pi, g_picked = true, g_binding = nullptr, picked = true;
+            ImGui::PopID();
+        }
+        ImGui::Unindent(px * kPageIndentEm);
+        ImGui::PopID();
+    }
+    return picked;
+}
+
 // The window: mods and their pages on the left, the chosen page on the right, notes and buttons at the bottom.
 void DrawWindow(const OwnConfig& cfg, float W, float H, bool focused) {
     const float px = cfg.fontSize * H;
     menufile::Mod* mod = g_mods.empty() || !g_picked ? nullptr : &g_mods[g_mod];
-    const bool edit = g_editView && mod && g_page < mod->pages.size();  // the editing view needs a page
+    const bool edit = g_view != View::Full && mod && g_page < mod->pages.size();  // the editing view needs a page
+    const bool side = edit && (g_view == View::Left || g_view == View::Right);
+    const float labelShare = side ? kSideLabelShare : kLabelShare;
+    g_stepHoverPrev = g_stepHoverNow;  // the list under the pointer last frame (the keys step it)
+    g_stepHoverNow = nullptr;
     PushStyle(px);
     if (edit) ImGui::PushStyleColor(ImGuiCol_WindowBg, Col(kPanelColor, cfg.editOpacity));
     const ImGuiCond place = g_placeWindow ? ImGuiCond_Always : ImGuiCond_Appearing;
     g_placeWindow = false;
-    if (edit) {
+    if (side) {
+        const float w = std::min(kSideViewWidthEm * px, kSideViewMaxShare * W), gap = kSideViewMargin * H;
+        const bool left = g_view == View::Left;
+        ImGui::SetNextWindowSize(ImVec2(w, kSideViewHeight * H), ImGuiCond_Always);
+        ImGui::SetNextWindowPos(ImVec2(left ? gap : W - gap, kSideViewMiddleY * H), place, ImVec2(left ? 0.0f : 1.0f, 0.5f));
+    } else if (edit) {
+        const bool top = g_view == View::Top;
         ImGui::SetNextWindowSize(ImVec2(cfg.editWidth * W, cfg.editHeight * H), ImGuiCond_Always);
-        ImGui::SetNextWindowPos(ImVec2(cfg.editX * W, cfg.editY * H), place, ImVec2(0.5f, 1.0f));
+        ImGui::SetNextWindowPos(ImVec2(cfg.editX * W, (top ? 1.0f - cfg.editY : cfg.editY) * H), place, ImVec2(0.5f, top ? 0.0f : 1.0f));
     } else {
         ImGui::SetNextWindowSize(ImVec2(cfg.width * W, cfg.height * H), ImGuiCond_Always);
         ImGui::SetNextWindowPos(ImVec2(W * 0.5f, H * 0.5f), place, ImVec2(0.5f, 0.5f));
@@ -733,47 +1383,77 @@ void DrawWindow(const OwnConfig& cfg, float W, float H, bool focused) {
     bool open = true;
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
     if (ImGui::Begin(title, &open, flags)) {
-        const float footer = ImGui::GetFrameHeightWithSpacing() + (edit ? 0.0f : ImGui::GetTextLineHeightWithSpacing() * 1.2f);
-        // Mods and their pages (not in the editing view).
-        if (!edit) ImGui::BeginChild("pages", ImVec2(px * kPageListWidthEm, -footer), ImGuiChildFlags_Borders);
-        for (size_t mi = 0; !edit && mi < g_mods.size(); ++mi) {
-            ImGui::PushID(static_cast<int>(mi));
-            if (mi > 0) ImGui::Spacing();
-            // The mod's name: click to show its pages (and hide the others'), click again to hide them.
-            const bool expanded = g_expanded == mi;
-            if (ListEntry(Upper(g_mods[mi].name).c_str(), false, ImGui::CalcTextSize("    ").x, kModNameColor)) {
-                if (expanded) {
-                    g_expanded = kNone;
+        // The editing view: "MODS" in the title opens the list of mods and their pages.
+        bool openModList = false;
+        ImVec2 listAt;
+        float listTop = 0.0f;  // the title's top edge: the list goes above it where there's no room below
+        if (edit) {
+            const ImRect bar = ImGui::GetCurrentWindow()->TitleBarRect();
+            const ImVec2 at(bar.Min.x + ImGui::GetStyle().FramePadding.x, bar.Min.y);
+            const ImVec2 to(at.x + ImGui::CalcTextSize(kButtonText).x, bar.Max.y);
+            const ImVec2 m = ImGui::GetIO().MousePos;
+            const bool over = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && m.x >= at.x && m.x < to.x && m.y >= at.y && m.y < to.y;
+            if (over) {
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                dl->PushClipRect(bar.Min, bar.Max, false);
+                dl->AddText(ImVec2(at.x, bar.Min.y + (bar.GetHeight() - ImGui::GetFontSize()) * 0.5f), U32(kGoldColor), kButtonText);
+                dl->AddLine(ImVec2(at.x, to.y - 2.0f), ImVec2(to.x, to.y - 2.0f), U32(kGoldColor));
+                dl->PopClipRect();
+                Tip(kModsHelp);
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) openModList = true;
+            }
+            listAt = ImVec2(bar.Min.x, bar.Max.y);
+            listTop = bar.Min.y;
+        }
+        // The footer's buttons: "Restore defaults" on the left; the views' buttons and Close on the right, all on
+        // one line, or (in a narrow window) the defaults button alone and the others on the lines under it.
+        struct FootButton {
+            const char* text;
+            const char* help;
+            View to;
+            bool close;
+            bool label;  // a text, not a button
+            float w;
+        };
+        const bool hasPage = mod && g_page < mod->pages.size();
+        std::vector<FootButton> foot;
+        if (edit) foot.push_back({kFullViewButton, kFullViewHelp, View::Full, false, false, 0.0f});
+        if (hasPage) {
+            foot.push_back({kEditViewLabel, kEditViewHelp, View::Full, false, true, 0.0f});
+            foot.push_back({kBottomViewButton, kBottomViewHelp, View::Bottom, false, false, 0.0f});
+            foot.push_back({kTopViewButton, kTopViewHelp, View::Top, false, false, 0.0f});
+            foot.push_back({kLeftViewButton, kLeftViewHelp, View::Left, false, false, 0.0f});
+            foot.push_back({kRightViewButton, kRightViewHelp, View::Right, false, false, 0.0f});
+        }
+        foot.push_back({kCloseButton, nullptr, View::Full, true, false, 0.0f});
+        const float footGap = ImGui::GetStyle().ItemSpacing.x;
+        float footW = 0.0f;
+        for (FootButton& b : foot) {
+            b.w = ImGui::CalcTextSize(b.text).x + (b.label ? 0.0f : px * kFooterButtonPadEm * 2.0f);
+            footW += b.w + (&b != &foot.front() ? footGap : 0.0f);
+        }
+        const float footRoom = ImGui::GetContentRegionAvail().x;
+        const float defaultsW = hasPage ? ImGui::CalcTextSize(kDefaultsButton).x + ImGui::GetStyle().FramePadding.x * 2.0f : 0.0f;
+        const bool footOneLine = defaultsW + (hasPage ? px * kFooterGapEm : 0.0f) + footW <= footRoom;
+        std::vector<size_t> footBreaks;  // the first button of each line of view buttons (after the defaults button's)
+        {
+            float lineW = 0.0f;
+            for (size_t k = 0; k < foot.size(); ++k) {
+                if (k == 0 || (!footOneLine && lineW > 0.0f && lineW + footGap + foot[k].w > footRoom)) {
+                    footBreaks.push_back(k);
+                    lineW = foot[k].w;
                 } else {
-                    g_expanded = mi;
-                    if (!(g_picked && g_mod == mi)) g_mod = mi, g_page = 0, g_picked = !g_mods[mi].pages.empty();
-                    g_binding = nullptr;
+                    lineW += footGap + foot[k].w;
                 }
             }
-            {
-                const ImVec2 r0 = ImGui::GetItemRectMin();
-                const float a = px * kArrowEm, cx = r0.x + px * 0.45f, cy = r0.y + ImGui::GetTextLineHeight() * 0.5f;  // by the first line
-                ImDrawList* dl = ImGui::GetWindowDrawList();
-                if (expanded) dl->AddTriangleFilled(ImVec2(cx - a, cy - a * 0.5f), ImVec2(cx + a, cy - a * 0.5f), ImVec2(cx, cy + a * 0.6f), U32(kGoldColor));
-                else dl->AddTriangleFilled(ImVec2(cx - a * 0.5f, cy - a), ImVec2(cx + a * 0.6f, cy), ImVec2(cx - a * 0.5f, cy + a), U32(kModNameColor));
-            }
-            if (!expanded) {
-                ImGui::PopID();
-                continue;
-            }
-            ImGui::Indent(px * kPageIndentEm);
-            for (size_t pi = 0; pi < g_mods[mi].pages.size(); ++pi) {
-                ImGui::PushID(static_cast<int>(pi));
-                const bool sel = g_picked && mi == g_mod && pi == g_page;
-                const unsigned color = sel ? kGoldColor : PageOn(g_mods[mi], g_mods[mi].pages[pi]) ? kTextColor : kOffPageColor;
-                if (ListEntry(g_mods[mi].pages[pi].name.c_str(), sel, 0.0f, color))
-                    g_mod = mi, g_page = pi, g_picked = true, g_binding = nullptr;
-                ImGui::PopID();
-            }
-            ImGui::Unindent(px * kPageIndentEm);
-            ImGui::PopID();
         }
+        const int footLines = static_cast<int>(footBreaks.size()) + (hasPage && !footOneLine ? 1 : 0);
+        const float footer = ImGui::GetFrameHeightWithSpacing() * static_cast<float>(footLines) +
+                             (edit ? 0.0f : ImGui::GetTextLineHeightWithSpacing() * 1.2f);
+        // Mods and their pages (in the editing view: from "MODS" in its title).
         if (!edit) {
+            ImGui::BeginChild("pages", ImVec2(px * kPageListWidthEm, -footer), ImGuiChildFlags_Borders);
+            DrawModList(px);
             ImGui::EndChild();
             ImGui::SameLine();
         }
@@ -829,8 +1509,8 @@ void DrawWindow(const OwnConfig& cfg, float W, float H, bool focused) {
             Item* sw = SwitchOf(*page);
             if (sw && ImGui::BeginTable("switch", 2, ImGuiTableFlags_SizingStretchProp)) {
                 anyRestart |= sw->restart;
-                ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, kLabelShare);
-                ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 1.0f - kLabelShare);
+                ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, labelShare);
+                ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 1.0f - labelShare);
                 ImGui::PushID(sw);
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
@@ -846,27 +1526,69 @@ void DrawWindow(const OwnConfig& cfg, float W, float H, bool focused) {
                 ImGui::Separator();
             }
             const bool switchedOff = sw && sw->value == 0;
-            bool inRows = false;
+            bool inRows = false, inPairs = false, inGroup = false, hidden = false;
             auto endRows = [&inRows] {
                 if (inRows) ImGui::EndTable();
                 inRows = false;
             };
-            for (Item& it : page->items) {
+            auto endGroup = [&] {
+                endRows();
+                if (inGroup) ImGui::Unindent(px * kGroupIndentEm);
+                inGroup = hidden = false;
+            };
+            for (size_t i = 0; i < page->items.size(); ++i) {
+                Item& it = page->items[i];
                 if (&it == sw) continue;
+                if (it.kind == Item::Group || it.kind == Item::Heading) endGroup();
+                if (it.kind == Item::Group) {
+                    if (it.label.empty()) continue;  // only ends the group before it
+                    hidden = !GroupTitle(mod->name + "/" + page->name + "/" + it.label, *page, i, px);
+                    inGroup = !hidden;
+                    if (inGroup) ImGui::Indent(px * kGroupIndentEm);
+                    continue;
+                }
+                if (hidden) continue;
                 anyRestart |= it.restart;
                 const bool grey = switchedOff && !it.independent && it.kind != Item::Heading && it.kind != Item::Note;
                 if (it.kind == Item::Setting) {
-                    if (!inRows && ImGui::BeginTable("rows", 2, ImGuiTableFlags_SizingStretchProp)) {
+                    // Beside=1 buttons after it: they stand at its line's right end (in a line of two settings,
+                    // on a line of their own under it).
+                    if (const size_t nb = BesideButtons(*page, i); nb > 0 && !(inRows && inPairs)) {
+                        endRows();
+                        DrawButtonRow(*mod, *page, i, nb, labelShare, switchedOff, focused, px);
+                        i += nb;
+                        continue;
+                    }
+                    const Item* beside = inRows ? nullptr : BesideInRun(*page, i);
+                    const bool first = !inRows;
+                    if (beside && i > 0 && page->items[i - 1].kind == Item::Group)  // its column title goes on the group's title line
+                        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetTextLineHeightWithSpacing() - ImGui::GetStyle().CellPadding.y);
+                    if (!inRows && ImGui::BeginTable(beside ? "pairs" : "rows", beside ? 3 : 2, ImGuiTableFlags_SizingStretchProp)) {
                         inRows = true;
-                        ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, kLabelShare);
-                        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 1.0f - kLabelShare);
+                        inPairs = beside != nullptr;
+                        ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, inPairs ? kPairLabelShare : labelShare);
+                        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, inPairs ? kPairValueShare : 1.0f - labelShare);
+                        if (inPairs) {
+                            ImGui::TableSetupColumn("beside", ImGuiTableColumnFlags_WidthStretch, kPairBesideShare);
+                            ImGui::TableNextRow();
+                            ImGui::TableSetColumnIndex(2);
+                            ImGui::TextDisabled("%s", beside->label.c_str());
+                        }
                     }
                     if (!inRows) continue;
                     ImGui::PushID(&it);
-                    ImGui::TableNextRow();
                     if (grey) ImGui::BeginDisabled();
+                    if (it.beside && inPairs && !first) {  // on the line of the setting above it
+                        ImGui::TableSetColumnIndex(2);
+                        Control(it, focused);
+                        if (grey) ImGui::EndDisabled();
+                        ImGui::PopID();
+                        continue;
+                    }
+                    ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0);
                     Name(it.label.c_str(), it.restart ? kRestartMark : "");
+                    NoteStepHover(it);
                     Help(it.help.c_str(), it.restart);
                     ImGui::TableSetColumnIndex(1);
                     Control(it, focused);
@@ -879,7 +1601,12 @@ void DrawWindow(const OwnConfig& cfg, float W, float H, bool focused) {
                 if (it.kind == Item::Table) {
                     DrawTable(it);
                 } else if (it.kind == Item::Button) {
-                    DrawButtonItem(*mod, it, px);
+                    if (const size_t nb = BesideButtons(*page, i); nb > 0) {  // buttons on one line
+                        DrawButtonLine(*mod, *page, i, nb + 1, px);
+                        i += nb;
+                    } else {
+                        DrawButtonItem(*mod, it, px);
+                    }
                 } else if (it.kind == Item::Heading) {
                     ImGui::Spacing();
                     ImGui::PushStyleColor(ImGuiCol_Text, Col(kGoldColor));
@@ -892,7 +1619,7 @@ void DrawWindow(const OwnConfig& cfg, float W, float H, bool focused) {
                 }
                 if (grey) ImGui::EndDisabled();
             }
-            endRows();
+            endGroup();
             if (needed) ImGui::EndDisabled();
         }
         if (anyRestart) ImGui::TextDisabled("%s", kRestartNote);
@@ -911,22 +1638,66 @@ void DrawWindow(const OwnConfig& cfg, float W, float H, bool focused) {
             for (Item& it : page->items) n += menufile::SetDefault(it);
             LOG("menu: %s > %s: %d setting(s) set to their defaults", mod->name.c_str(), page->name.c_str(), n);
         }
-        ImGui::SameLine();
-        const char* viewText = edit ? kFullViewButton : kEditViewButton;
-        const float viewW = page ? ImGui::CalcTextSize(viewText).x + px * 2.0f : 0.0f;
-        const float closeW = ImGui::CalcTextSize(kCloseButton).x + px * 2.0f;
-        const float gap = ImGui::GetStyle().ItemSpacing.x;
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - closeW - (page ? viewW + gap : 0.0f)));
-        if (page) {
-            if (ImGui::Button(viewText, ImVec2(viewW, 0))) {
-                g_editView = !edit;
-                g_placeWindow = true;
-                LOG("menu: %s", g_editView ? "editing view" : "full view");
+        for (size_t line = 0; line < footBreaks.size(); ++line) {
+            const size_t from = footBreaks[line], to = line + 1 < footBreaks.size() ? footBreaks[line + 1] : foot.size();
+            float lineW = 0.0f;
+            for (size_t k = from; k < to; ++k) lineW += foot[k].w + (k > from ? footGap : 0.0f);
+            if (line == 0 && (footOneLine || !page)) ImGui::SameLine();  // beside the defaults button (or the empty line)
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - lineW));
+            for (size_t k = from; k < to; ++k) {
+                const FootButton& b = foot[k];
+                if (k > from) ImGui::SameLine();
+                if (b.label) {
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextDisabled("%s", b.text);
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) Tip(b.help);
+                    continue;
+                }
+                const bool current = edit && !b.close && b.to == g_view;  // the editing view's place now
+                if (current) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, Col(kGoldColor));
+                    ImGui::PushStyleColor(ImGuiCol_Button, Col(kSelectedColor));
+                    ImGui::PushStyleColor(ImGuiCol_Border, Col(kGoldColor));
+                }
+                const bool pressed = ImGui::Button(b.text, ImVec2(b.w, 0));
+                if (current) ImGui::PopStyleColor(3);
+                if (b.help && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) Tip(b.help);
+                if (pressed && b.close) open = false;
+                else if (pressed && b.to != g_view) SetView(b.to);
             }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) Tip(edit ? kFullViewHelp : kEditViewHelp);
-            ImGui::SameLine();
         }
-        if (ImGui::Button(kCloseButton, ImVec2(closeW, 0))) open = false;
+        if (openModList) {
+            g_expanded = g_mod;
+            ImGui::OpenPopup("##mods");
+            LOG("menu: the list of mods, from the editing view");
+        }
+        if (edit) {
+            // Under the title where it fits, else on the side with more room (above, from the bottom view), never
+            // taller than that room: a longer list scrolls. (Its height from the last frame; ImGui measures a new
+            // list in a hidden first frame, so it shows in the right place.)
+            static float listNeeds = 0.0f;
+            const float w = px * kPageListWidthEm, gap = kModListEdgeGap * H;
+            const float below = H - gap - listAt.y, above = listTop - gap;
+            const bool under = listNeeds <= below || below >= above;
+            const float most = std::max(px * 2.0f, std::min(kModListMaxShare * H, under ? below : above));
+            const float x = std::clamp(listAt.x, gap, std::max(gap, W - gap - w));
+            ImGui::SetNextWindowPos(ImVec2(x, under ? listAt.y : listTop), ImGuiCond_Always, ImVec2(0.0f, under ? 0.0f : 1.0f));
+            ImGui::SetNextWindowSizeConstraints(ImVec2(w, 0.0f), ImVec2(w, most));
+            // (a scrollbar only when the list is taller than that: ImGui would add one to a list that just fits)
+            if (ImGui::BeginPopup("##mods", listNeeds > most ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoScrollbar)) {
+                if (DrawModList(px)) ImGui::CloseCurrentPopup();
+                {  // this frame's height (ContentSize is the last frame's: a list opened again measured 0 at first)
+                    const ImGuiWindow* lw = ImGui::GetCurrentWindow();
+                    listNeeds = lw->DC.CursorMaxPos.y - lw->DC.CursorStartPos.y + ImGui::GetStyle().WindowPadding.y * 2.0f;
+                }
+                static int placeLogged = 0;  // 1 under the title, 2 above it
+                if (const int where = under ? 1 : 2; where != placeLogged) {
+                    placeLogged = where;
+                    LOG("menu: the list of mods %s the title (%.0f px tall, %.0f px of room)", under ? "under" : "above", listNeeds, most);
+                }
+                ImGui::EndPopup();
+            }
+        }
     }
     ImGui::End();
     if (edit) ImGui::PopStyleColor();
@@ -1027,6 +1798,12 @@ wchar_t CharOf(int vk, bool focused, HWND hwnd) {
 void RawTypingFrame(bool typing, bool focused, HWND hwnd) {
     ImGuiIO& io = ImGui::GetIO();
     ++g_raw.frame;
+    if (typing && !g_raw.typing) {
+        g_raw.charsAtStart = overlay::CharMessages();
+        g_raw.keysAtStart = overlay::KeyMessages();
+        g_raw.typedByMenu = 0;
+    }
+    g_raw.typing = typing;
     auto release = [&](int vk) {
         if (!g_raw.injectedDown[vk]) return;
         io.AddKeyEvent(EditKeyOf(vk), false);
@@ -1037,6 +1814,7 @@ void RawTypingFrame(bool typing, bool focused, HWND hwnd) {
             g_raw.logged = true;
             LOG("menu: typed keys don't reach the menu as Windows messages; it reads them from the keyboard");
         }
+        ++g_raw.typedByMenu;
         if (const ImGuiKey k = EditKeyOf(vk); k != ImGuiKey_None) {
             io.AddKeyEvent(k, true);
             g_raw.injectedDown[vk] = true;
@@ -1045,11 +1823,11 @@ void RawTypingFrame(bool typing, bool focused, HWND hwnd) {
             io.AddInputCharacterUTF16(c);
         }
     };
-    auto decide = [&](int vk, bool down) {  // a pending press: did its message come?
+    auto decide = [&](int vk, bool down) {  // a pending press: has a message of its kind come since typing began?
         const bool edit = EditKeyOf(vk) != ImGuiKey_None;
         const unsigned now = edit ? overlay::KeyMessages() : overlay::CharMessages();
         g_raw.pendingFrame[vk] = 0;
-        if (now != g_raw.pendingMsgs[vk]) {
+        if (now != (edit ? g_raw.keysAtStart : g_raw.charsAtStart)) {
             if (!(edit ? g_raw.wmKeys : g_raw.wmChars)) LOG("menu: typed %s arrive as Windows messages", edit ? "editing keys" : "characters");
             (edit ? g_raw.wmKeys : g_raw.wmChars) = true;
             return;
@@ -1073,7 +1851,6 @@ void RawTypingFrame(bool typing, bool focused, HWND hwnd) {
         }
         if (d && !was) {
             g_raw.pendingFrame[vk] = g_raw.frame;
-            g_raw.pendingMsgs[vk] = edit ? overlay::KeyMessages() : overlay::CharMessages();
         } else if (!d && was) {
             if (g_raw.pendingFrame[vk]) decide(vk, false);  // a tap shorter than the wait
             else release(vk);
@@ -1093,6 +1870,7 @@ void TrackGameMenus() {
             case gameevents::EscPageOpened: g_escPages = std::min(g_escPages + 1, kMaxMenusOpen); break;
             case gameevents::EscPageClosed: g_escPages = std::max(g_escPages - 1, 0); break;
             case gameevents::LoadingStarted:  // no menu survives a loading screen; a save is being loaded
+                ++g_loadings;
                 g_menusOpen = g_escPages = 0;
                 g_inGame = true;
                 g_loading = g_loadingEndKnown;
@@ -1130,6 +1908,19 @@ void SetLoadingEndKnown(bool known) {
 
 bool IsOpen() { return g_open; }
 
+int ShownPage(char* mod, int modSize, char* page, int pageSize) {
+    std::lock_guard<std::mutex> lock(g_shownLock);
+    auto put = [](char* to, int size, const std::string& from) {
+        if (!to || size <= 0) return;
+        const size_t n = std::min(from.size(), static_cast<size_t>(size - 1));
+        std::memcpy(to, from.data(), n);
+        to[n] = 0;
+    };
+    put(mod, modSize, g_shown.state ? g_shown.mod : std::string());
+    put(page, pageSize, g_shown.state ? g_shown.page : std::string());
+    return g_shown.state;
+}
+
 void RequestRefresh(const char* modName) {
     std::lock_guard<std::mutex> lock(g_refreshLock);
     if (g_refresh.size() < 64) g_refresh.emplace_back(modName ? modName : "");
@@ -1137,6 +1928,10 @@ void RequestRefresh(const char* modName) {
 
 void Frame(OwnConfig& cfg, HWND hwnd) {
     TrackGameMenus();
+    {  // the camera zoom: on while the menu is open during play, for the page shown
+        const bool shown = g_open && g_playMode && g_picked && g_mod < g_mods.size() && g_page < g_mods[g_mod].pages.size();
+        zoom::Frame(g_open && g_playMode, shown ? g_mods[g_mod].name + "/" + g_mods[g_mod].pages[g_page].name : std::string(), g_loadings);
+    }
     RECT rc{};
     GetClientRect(hwnd, &rc);
     const float W = static_cast<float>(rc.right - rc.left), H = static_cast<float>(rc.bottom - rc.top);
@@ -1162,6 +1957,7 @@ void Frame(OwnConfig& cfg, HWND hwnd) {
     DrawMessage(cfg, W, H);
     if (!cfg.enabled || (!gameMenu && !canPlay)) {
         SetOpen(false, cfg);
+        PublishNothing();
         if (key) {
             char msg[160];
             if (!g_inGame) std::snprintf(msg, sizeof msg, "%s", kMsgLoadFirst);
@@ -1194,13 +1990,31 @@ void Frame(OwnConfig& cfg, HWND hwnd) {
         if (g_escPages > 0 && cfg.button && DrawButton(cfg, W, H, mouse, clicked)) SetOpen(true, cfg);
         return;
     }
-    if (!g_binding && Pressed(VK_ESCAPE, focused) && !typing) {  // while waiting for a key, Esc cancels that instead
+    const bool listOpen = g_open && ImGui::GetCurrentContext()->OpenPopupStack.Size > 0;  // a list, a palette, a colour box
+    if (listOpen && !g_binding && !typing && Pressed(VK_ESCAPE, focused)) ImGui::ClosePopupToLevel(0, true);  // Esc closes that first
+    else if (!g_binding && Pressed(VK_ESCAPE, focused) && !typing) {  // while waiting for a key, Esc cancels that instead
         SetOpen(false, cfg);
         return;
     }
 
     // The menu's input: ImGui reads the pointer itself; buttons and wheel come from here (the game doesn't get them).
     ImGuiIO& io = ImGui::GetIO();
+    // During play, on the game (not on the menu, no list open): the right button held turns the camera (the mouse's
+    // movement reaches the game meanwhile, the menu's pointer stays), and the wheel brings the camera closer.
+    const bool onGame = g_playMode && !listOpen && ImGui::GetCurrentContext()->HoveredWindow == nullptr;
+    {
+        static bool rWas = false;
+        const bool rDown = Down(VK_RBUTTON, focused);
+        if (!g_turning && rDown && !rWas && onGame) {
+            g_turning = true;
+            input::SetMovementPass(true);
+            LOG("menu: turning the camera (right button held on the game)");
+        } else if (g_turning && (!rDown || !g_playMode)) {
+            g_turning = false;
+            input::SetMovementPass(false);
+        }
+        rWas = rDown;
+    }
     if (g_playMode) {
         // The game holds the Windows pointer in the middle during play: the menu's pointer follows the mouse's
         // movement (kept from the game), or the Windows pointer if no movement comes through raw input.
@@ -1222,8 +2036,10 @@ void Frame(OwnConfig& cfg, HWND hwnd) {
     io.AddMouseButtonEvent(ImGuiMouseButton_Left, lDown);
     io.AddMouseButtonEvent(ImGuiMouseButton_Right, Down(VK_RBUTTON, focused));
     // The wheel: ScrollSpeed rows per notch (ImGui itself scrolls kImGuiWheelStepEm text heights).
-    if (const float wheel = input::TakeWheel(); wheel != 0.0f) {
-        const bool editNow = g_editView && g_picked && g_mod < g_mods.size() && g_page < g_mods[g_mod].pages.size();
+    if (const float wheel = input::TakeWheel(); wheel != 0.0f && (onGame || g_turning)) {
+        zoom::Wheel(wheel);
+    } else if (wheel != 0.0f) {
+        const bool editNow = g_view != View::Full && g_picked && g_mod < g_mods.size() && g_page < g_mods[g_mod].pages.size();
         const float rowEm = 1.0f + 2.0f * kFramePadYEm + kItemSpacingYEm;  // one setting row, in text heights
         io.AddMouseWheelEvent(0.0f, wheel * (editNow ? cfg.editScrollRows : cfg.scrollRows) * rowEm / kImGuiWheelStepEm);
     }
@@ -1249,9 +2065,9 @@ void Frame(OwnConfig& cfg, HWND hwnd) {
     gc.DebugLogBuf.clear();
     gc.DebugLogIndex.clear();
     if (!typing && wasTyping)
-        LOG("menu: typing ended (click %d, Enter %d, Esc %d, Tab %d; %d character(s) arrived; mouse %.0f,%.0f %s; "
-            "widget 0x%08X, hovered 0x%08X, focus \"%s\", under the pointer \"%s\")",
-            (why & 1) != 0, (why & 2) != 0, (why & 4) != 0, (why & 8) != 0, chars, io.MousePos.x, io.MousePos.y,
+        LOG("menu: typing ended (click %d, Enter %d, Esc %d, Tab %d; %d character(s) arrived, %d key(s) typed by the menu "
+            "itself; mouse %.0f,%.0f %s; widget 0x%08X, hovered 0x%08X, focus \"%s\", under the pointer \"%s\")",
+            (why & 1) != 0, (why & 2) != 0, (why & 4) != 0, (why & 8) != 0, chars, g_raw.typedByMenu, io.MousePos.x, io.MousePos.y,
             io.MouseDown[0] ? "down" : "up", gc.ActiveId, gc.HoveredId, gc.NavWindow ? gc.NavWindow->Name : "-",
             gc.HoveredWindow ? gc.HoveredWindow->Name : "-");
     wasTyping = typing;
@@ -1267,13 +2083,17 @@ void Frame(OwnConfig& cfg, HWND hwnd) {
             for (size_t pi = 0; pi < g_mods[mi].pages.size() && n > 0; ++pi)
                 if (--n == 0) g_mod = mi, g_page = pi, g_expanded = mi, g_picked = true;
     }
-    if (g_testView && g_testView() > 0 && g_editView != (g_testView() == 1)) {  // stand-in game: the view
-        g_editView = g_testView() == 1;
-        g_placeWindow = true;
-        LOG("menu: %s", g_editView ? "editing view" : "full view");
+    if (const int tv = g_testView ? g_testView() : 0; tv > 0) {  // stand-in game: the view
+        constexpr View kTestViews[] = {View::Full, View::Bottom, View::Full, View::Top, View::Left, View::Right};
+        const View v = tv < static_cast<int>(std::size(kTestViews)) ? kTestViews[tv] : View::Full;
+        if (v != g_view) SetView(v);
     }
     DoRefreshes();
     DrawWindow(cfg, W, H, focused);
+    if (g_open && g_picked && g_mod < g_mods.size() && g_page < g_mods[g_mod].pages.size())
+        Publish(g_playMode ? 2 : 1, g_mods[g_mod].name, g_mods[g_mod].pages[g_page].name);
+    else
+        PublishNothing();
     // Saved when nothing is being dragged, and every so often while something is (so the game follows along).
     bool dirty = false;
     for (const menufile::Mod& m : g_mods)

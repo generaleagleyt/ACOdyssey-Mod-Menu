@@ -35,9 +35,60 @@ static Row* FindRow(Item& t, const char* name) {
     return nullptr;
 }
 
+static void WriteFile(const std::wstring& path, const std::string& utf8, bool utf16) {
+    FILE* f = _wfopen(path.c_str(), L"wb");
+    if (!f) return;
+    if (utf16) {
+        const std::wstring w = Wide(utf8);
+        std::fwrite("\xFF\xFE", 1, 2, f);
+        std::fwrite(w.data(), sizeof(wchar_t), w.size(), f);
+    } else {
+        std::fwrite(utf8.data(), 1, utf8.size(), f);
+    }
+    std::fclose(f);
+}
+
+// Headings in Choices lists ("#" entries): a menu file and its ini, written here so the test needs nothing else.
+static const char* kHeadingMenu =
+    "[Mod]\r\nName=Heading Test\r\nIni=HeadingTest.ini\r\n"
+    "[Setting: L/Inline]\r\nType=Whole\r\nChoices=#Start | A | B | # | C | #Trailing\r\n"
+    "[Setting: L/FromSection]\r\nType=Whole\r\nMin=1\r\nMax=99\r\nChoices=[Skins]\r\n";
+static const char* kHeadingIni =
+    "[L]\r\nInline=2\r\nFromSection=3\r\n"
+    "[Skins]\r\nOwn look=0\r\n# Named characters\r\nBarnabas=1\r\n#Townsfolk=\r\nFisherman=2\r\n; a comment\r\nno equals sign\r\nGuard=3\r\n";
+
+// Groups, colour squares and settings side by side (1.2.0).
+static const char* kGroupMenu =
+    "[Mod]\r\nName=Group Test\r\nIni=GroupTest.ini\r\n[Page: Clothes]\r\n"
+    "[Group: Cloth]\r\nOpen=1\r\nHelp=Cloth help\r\n"
+    "[Setting: C/Shirt]\r\nType=Whole\r\nChoices=[Colours]\r\nPalette=1\r\n"
+    "[Setting: C/Bright]\r\nType=Whole\r\nChoices=Low | High\r\nBeside=1\r\n"
+    "[Group: More]\r\n[Setting: C/Plain]\r\nType=Whole\r\nChoices=[Names]\r\n[Group]\r\n[Note]\r\nText=End\r\n";
+static const char* kGroupIni =
+    "[C]\r\nShirt=2\r\nBright=1\r\nPlain=0\r\n"
+    "[Colours]\r\nDefault=0\r\n# Red\r\nRed, pale=1, D9A9A9\r\nRed, full=2, D94F4F\r\nBroken=3, XYZ\r\n"
+    "[Names]\r\nOne=0\r\nTwo=1\r\n";
+
+// Buttons beside a setting or button (Beside=1 on a [Button]), and one with nothing above it.
+static const char* kButtonMenu =
+    "[Mod]\r\nName=Button Test\r\nIni=ButtonTest.ini\r\n[Page: Presets]\r\n"
+    "[Setting: P/Preset]\r\nType=Whole\r\nChoices=A | B\r\n"
+    "[Button: P/Load]\r\nBeside=1\r\nConfirm=Load it?\r\n"
+    "[Button: P/Delete]\r\nLabel=Delete it\r\nBeside=1\r\n"
+    "[Heading: More]\r\n"
+    "[Button: P/Alone]\r\nBeside=1\r\n"
+    "[Button: P/Next]\r\nBeside=1\r\n"
+    "[Button: P/Own]\r\n";
+
 int wmain(int argc, wchar_t** argv) {
     if (argc < 2) return 2;
     const std::wstring dir = std::wstring(argv[1]) + L"\\";
+    WriteFile(dir + L"ModMenu\\Button Test.ini", kButtonMenu, false);
+    WriteFile(dir + L"ButtonTest.ini", "[P]\r\nPreset=1\r\n", true);
+    WriteFile(dir + L"ModMenu\\Heading Test.ini", kHeadingMenu, false);
+    WriteFile(dir + L"HeadingTest.ini", kHeadingIni, true);
+    WriteFile(dir + L"ModMenu\\Group Test.ini", kGroupMenu, false);
+    WriteFile(dir + L"GroupTest.ini", kGroupIni, true);
     std::vector<Mod> mods = LoadAll(dir + L"ModMenu\\", dir);
     Mod* survival = nullptr;
     for (Mod& m : mods) {
@@ -134,6 +185,10 @@ int wmain(int argc, wchar_t** argv) {
               "Difficulty: a list of 3 names, 3 = Hard");
         Check(featured && featured->choices.size() == 2 && featured->choices[1] == "Wine" && featured->value == 2,
               "Featured: the [Prices] line names, 2 = Wine");
+        Check(featured && featured->choiceHeadings.size() == 2 && featured->choiceHeadings[1].before == 1 &&
+                  featured->choiceHeadings[1].text == "Drinks",
+              "Featured: [Prices]' # lines are headings (# Drinks before Wine), taking no number");
+        Check(prices && prices->rows.size() == 2, "the Prices table leaves the # lines out");
         Item* title = Find(*ex, "General", "Title", Item::Setting);
         Item* restock = Find(*ex, "General", "Restock", Item::Button);
         Check(title && title->type == Type::Text && title->text == "The Golden Goat" && title->maxLength == 30, "Title: text, max 30");
@@ -164,6 +219,66 @@ int wmain(int argc, wchar_t** argv) {
             Check(Ini(ex->ini, "Prices", "Wine") == "40, 2", "Wine written without rare");
             Check(SetDefault(*strength) && strength->value == 1, "Strength back to its default 1");
         }
+    }
+    // Headings in Choices lists: "#" entries are dividers before the next name and take no number.
+    Mod* hm = nullptr;
+    for (Mod& m : mods)
+        if (m.name == "Heading Test") hm = &m;
+    Check(hm && hm->problems.empty(), "Heading Test loaded, no problems");
+    if (hm) {
+        for (int round = 0; round < 2; ++round) {  // and the same after reading the ini again (no headings twice)
+            if (round) ReadValues(*hm);
+            const char* again = round ? " (read again)" : "";
+            Item* in = Find(*hm, "L", "Inline", Item::Setting);
+            Item* fs = Find(*hm, "L", "FromSection", Item::Setting);
+            const bool inOk = in && in->choices == std::vector<std::string>{"A", "B", "C"} && in->choiceHeadings.size() == 3 &&
+                              in->choiceHeadings[0].before == 0 && in->choiceHeadings[0].text == "Start" &&
+                              in->choiceHeadings[1].before == 2 && in->choiceHeadings[1].text.empty() &&
+                              in->choiceHeadings[2].before == 3 && in->choiceHeadings[2].text == "Trailing" && in->value == 2;
+            Check(inOk, (std::string("Inline: names A B C, headings Start / a line / Trailing, 2 = C") + again).c_str());
+            const bool fsOk = fs && fs->choices == std::vector<std::string>{"Own look", "Barnabas", "Fisherman", "Guard"} &&
+                              fs->choiceHeadings.size() == 2 && fs->choiceHeadings[0].before == 1 &&
+                              fs->choiceHeadings[0].text == "Named characters" && fs->choiceHeadings[1].before == 2 &&
+                              fs->choiceHeadings[1].text == "Townsfolk" && fs->value == 3;
+            Check(fsOk, (std::string("[Skins]: 4 names (; comment and a line without = left out), 2 headings, Min 1: 3 = Fisherman") + again).c_str());
+        }
+    }
+    Mod* gm = nullptr;
+    for (Mod& m : mods)
+        if (m.name == "Group Test") gm = &m;
+    Check(gm && gm->problems.empty(), "Group Test loaded, no problems");
+    if (gm) {
+        std::vector<const Item*> groups;
+        for (const Page& p : gm->pages)
+            for (const Item& it : p.items)
+                if (it.kind == Item::Group) groups.push_back(&it);
+        Check(groups.size() == 3 && groups[0]->label == "Cloth" && groups[0]->open && groups[0]->help == "Cloth help" &&
+                  groups[1]->label == "More" && !groups[1]->open && groups[2]->label.empty(), "groups: Cloth open, More folded, an end");
+        const Item* shirt = Find(*gm, "C", "Shirt", Item::Setting);
+        Check(shirt && shirt->palette && !shirt->beside && shirt->value == 2 && shirt->choices.size() == 4 && shirt->choices[2] == "Red, full" &&
+                  shirt->choiceColors == std::vector<int>{kNoColor, 0xD9A9A9, 0xD94F4F, kNoColor}, "Palette: names, colours, a broken colour left out");
+        const Item* bright = Find(*gm, "C", "Bright", Item::Setting);
+        const Item* plain = Find(*gm, "C", "Plain", Item::Setting);
+        Check(bright && bright->beside && bright->value == 1, "Beside read");
+        Check(plain && !plain->palette && plain->choiceColors.empty(), "a list without colours has none");
+    }
+    Mod* bm = nullptr;
+    for (Mod& m : mods)
+        if (m.name == "Button Test") bm = &m;
+    Check(bm != nullptr, "Button Test loaded");
+    if (bm) {
+        const Item* load = Find(*bm, "P", "Load", Item::Button);
+        const Item* del = Find(*bm, "P", "Delete", Item::Button);
+        const Item* alone = Find(*bm, "P", "Alone", Item::Button);
+        const Item* next = Find(*bm, "P", "Next", Item::Button);
+        const Item* own = Find(*bm, "P", "Own", Item::Button);
+        Check(load && load->beside && load->confirm == "Load it?", "a button with Beside=1 and Confirm= after a setting");
+        Check(del && del->beside && del->label == "Delete it", "a second Beside=1 button after it");
+        Check(bm->problems.size() == 1 && bm->problems[0].find("[Button: P/Alone] Beside=1") != std::string::npos,
+              "one problem: the Beside=1 button under a heading");
+        Check(alone && !alone->beside, "...it gets its own line");
+        Check(next && next->beside, "a Beside=1 button after that one stands beside it");
+        Check(own && !own->beside, "a button without Beside=1 is on its own line");
     }
     std::printf("%s\n", g_fail ? "SOME CHECKS FAILED" : "ALL PASSED");
     return g_fail ? 1 : 0;
